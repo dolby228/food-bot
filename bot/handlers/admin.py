@@ -13,6 +13,17 @@ from config import ADMIN_IDS
 
 router = Router()
 
+_seen_media_groups: set[str] = set()
+
+
+def _is_duplicate_album(message: Message) -> bool:
+    if not message.media_group_id:
+        return False
+    if message.media_group_id in _seen_media_groups:
+        return True
+    _seen_media_groups.add(message.media_group_id)
+    return False
+
 
 def _is_admin(user_id: int) -> bool:
     return user_id in ADMIN_IDS
@@ -126,6 +137,8 @@ async def recipe_steps(message: Message, state: FSMContext) -> None:
         return
 
     if message.photo:
+        if _is_duplicate_album(message):
+            return
         data = await state.get_data()
         recipe_id = await add_recipe(
             category_id=data["category_id"], name=data["name"],
@@ -137,6 +150,8 @@ async def recipe_steps(message: Message, state: FSMContext) -> None:
         return
 
     if message.video:
+        if _is_duplicate_album(message):
+            return
         data = await state.get_data()
         recipe_id = await add_recipe(
             category_id=data["category_id"], name=data["name"],
@@ -171,9 +186,13 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
     media_id = None
 
     if message.photo:
+        if _is_duplicate_album(message):
+            return
         media_type = "photo"
         media_id = message.photo[-1].file_id
     elif message.video:
+        if _is_duplicate_album(message):
+            return
         media_type = "video"
         media_id = message.video.file_id
     elif message.text and message.text.lower() == "skip":
