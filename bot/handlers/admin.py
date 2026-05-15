@@ -112,7 +112,10 @@ async def recipe_ingredients(message: Message, state: FSMContext) -> None:
         return
     await state.update_data(ingredients=message.text.strip())
     await state.set_state(AddRecipe.waiting_steps)
-    await message.answer("Enter cooking steps:")
+    await message.answer(
+        "Enter cooking steps, or send a photo/video, or type *skip*.",
+        parse_mode="Markdown",
+    )
 
 
 @router.message(AddRecipe.waiting_steps)
@@ -121,7 +124,34 @@ async def recipe_steps(message: Message, state: FSMContext) -> None:
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
         return
-    await state.update_data(steps=message.text.strip())
+
+    if message.photo:
+        data = await state.get_data()
+        recipe_id = await add_recipe(
+            category_id=data["category_id"], name=data["name"],
+            description=data["description"], ingredients=data["ingredients"],
+            steps="", media_type="photo", media_id=message.photo[-1].file_id,
+        )
+        await state.clear()
+        await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
+        return
+
+    if message.video:
+        data = await state.get_data()
+        recipe_id = await add_recipe(
+            category_id=data["category_id"], name=data["name"],
+            description=data["description"], ingredients=data["ingredients"],
+            steps="", media_type="video", media_id=message.video.file_id,
+        )
+        await state.clear()
+        await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
+        return
+
+    if message.text and message.text.lower() == "skip":
+        await state.update_data(steps="")
+    else:
+        await state.update_data(steps=message.text.strip())
+
     await state.set_state(AddRecipe.waiting_media)
     await message.answer(
         "Send a photo or video for this recipe, or type *skip* to save without media.",
