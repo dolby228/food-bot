@@ -4,9 +4,11 @@ Admins also use these handlers for browsing; the admin-specific write
 operations live in bot/handlers/admin.py.
 """
 
+import json
+
 from aiogram import Router, F
 from aiogram.filters import CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InputMediaPhoto, Message
 
 from bot.keyboards.menus import (
     categories_keyboard,
@@ -29,6 +31,21 @@ _RESERVED_TEXTS = {
 def _is_admin(user_id: int) -> bool:
     """Return True if user_id is in the configured admin list."""
     return user_id in ADMIN_IDS
+
+
+def _parse_media_ids(media_id: str) -> list[str]:
+    """Parse a stored media_id into a list of file_id strings.
+
+    A JSON array (written by the album accumulator) is decoded to a list.
+    A plain file_id string is wrapped in a single-element list for uniform handling.
+    """
+    try:
+        parsed = json.loads(media_id)
+        if isinstance(parsed, list) and parsed:
+            return parsed
+    except (ValueError, TypeError):
+        pass
+    return [media_id]
 
 
 async def _safe_edit(callback: CallbackQuery, text: str, **kwargs) -> None:
@@ -140,9 +157,22 @@ async def show_recipe(callback: CallbackQuery) -> None:
     )
 
     if recipe["media_id"] and recipe["media_type"] == "photo":
-        await callback.message.answer_photo(
-            recipe["media_id"], caption=text, parse_mode="Markdown", reply_markup=kb
-        )
+        file_ids = _parse_media_ids(recipe["media_id"])
+        if len(file_ids) == 1:
+            await callback.message.answer_photo(
+                file_ids[0], caption=text, parse_mode="Markdown", reply_markup=kb
+            )
+        else:
+            media_items = [
+                InputMediaPhoto(
+                    media=fid,
+                    caption=text if i == 0 else None,
+                    parse_mode="Markdown" if i == 0 else None,
+                )
+                for i, fid in enumerate(file_ids)
+            ]
+            await callback.message.answer_media_group(media_items)
+            await callback.message.answer("📋 Actions:", reply_markup=kb)
         await callback.message.delete()
     elif recipe["media_id"] and recipe["media_type"] == "video":
         await callback.message.answer_video(
@@ -157,8 +187,8 @@ async def show_recipe(callback: CallbackQuery) -> None:
 async def back_to_categories(callback: CallbackQuery) -> None:
     """Navigate back to the category list."""
     categories = await get_categories()
-    await callback.message.edit_text(
-        "Choose a category:", reply_markup=categories_keyboard(categories)
+    await _safe_edit(
+        callback, "Choose a category:", reply_markup=categories_keyboard(categories)
     )
 
 

@@ -25,11 +25,13 @@ def make_message(
     msg.from_user.id = user_id
     msg.photo = photo
     msg.video = video
+    msg.media_group_id = None
     msg.answer = AsyncMock()
     msg.delete = AsyncMock()
     msg.edit_text = AsyncMock()
     msg.answer_photo = AsyncMock()
     msg.answer_video = AsyncMock()
+    msg.answer_media_group = AsyncMock()
     return msg
 
 
@@ -52,6 +54,7 @@ def make_callback(data: str, user_id: int = 99999) -> MagicMock:
     cb.message.delete = AsyncMock()
     cb.message.answer_photo = AsyncMock()
     cb.message.answer_video = AsyncMock()
+    cb.message.answer_media_group = AsyncMock()
     return cb
 
 

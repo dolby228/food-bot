@@ -5,6 +5,9 @@ FSM (Finite State Machine) is used for the multi-step add-recipe wizard.
 The delete flow uses only inline callbacks — no FSM state is required.
 """
 
+import asyncio
+import json
+
 from aiogram import Router, F
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
@@ -52,29 +55,16 @@ async def _safe_edit(callback: CallbackQuery, text: str, **kwargs) -> None:
     else:
         await callback.message.edit_text(text, **kwargs)
 
-# Module-level set used to deduplicate Telegram album messages.
-# When a user sends multiple photos at once each arrives as a separate
-# message sharing the same media_group_id — we only process the first one.
-_seen_media_groups: set[str] = set()
+# Album accumulator: media_group_id -> list of file_ids collected so far.
+# Each photo in a Telegram album arrives as a separate Message update sharing
+# the same media_group_id.  We collect them all over a short window then save.
+_album_buffer: dict[str, list[str]] = {}
+_album_tasks: dict[str, asyncio.Task] = {}
 
 
 def _is_admin(user_id: int) -> bool:
     """Return True if the user is listed in ADMIN_IDS."""
     return user_id in ADMIN_IDS
-
-
-def _is_duplicate_album(message: Message) -> bool:
-    """Return True if this message belongs to an already-processed media group.
-
-    Adds the media_group_id to the seen-set on the first encounter so that
-    subsequent messages from the same album are ignored.
-    """
-    if not message.media_group_id:
-        return False
-    if message.media_group_id in _seen_media_groups:
-        return True
-    _seen_media_groups.add(message.media_group_id)
-    return False
 
 
 # ── FSM state groups ──────────────────────────────────────────────────────────
@@ -209,28 +199,44 @@ async def recipe_steps(message: Message, state: FSMContext) -> None:
         return
 
     if message.photo:
-        if _is_duplicate_album(message):
+        file_id = message.photo[-1].file_id
+        gid = message.media_group_id
+        if gid:
+            if gid in _album_buffer:
+                _album_buffer[gid].append(file_id)
+                return
+            data = await state.get_data()
+            _album_buffer[gid] = [file_id]
+
+            async def _flush_steps(g=gid, d=data, msg=message, st=state):
+                await asyncio.sleep(0.5)
+                ids = _album_buffer.pop(g, [])
+                _album_tasks.pop(g, None)
+                if not ids:
+                    return
+                mid = json.dumps(ids) if len(ids) > 1 else ids[0]
+                rid = await add_recipe(
+                    category_id=d["category_id"], name=d["name"],
+                    description=d["description"], ingredients=d["ingredients"],
+                    steps="", media_type="photo", media_id=mid,
+                )
+                await st.clear()
+                await msg.answer(f"✅ Recipe «{d['name']}» saved (id={rid})!", reply_markup=admin_menu())
+
+            _album_tasks[gid] = asyncio.create_task(_flush_steps())
             return
+        # Single photo (no album)
         data = await state.get_data()
         recipe_id = await add_recipe(
-            category_id=data["category_id"],
-            name=data["name"],
-            description=data["description"],
-            ingredients=data["ingredients"],
-            steps="",
-            media_type="photo",
-            media_id=message.photo[-1].file_id,
+            category_id=data["category_id"], name=data["name"],
+            description=data["description"], ingredients=data["ingredients"],
+            steps="", media_type="photo", media_id=file_id,
         )
         await state.clear()
-        await message.answer(
-            f"✅ Recipe «{data['name']}» saved (id={recipe_id})!",
-            reply_markup=admin_menu(),
-        )
+        await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
         return
 
     if message.video:
-        if _is_duplicate_album(message):
-            return
         data = await state.get_data()
         recipe_id = await add_recipe(
             category_id=data["category_id"],
@@ -268,18 +274,49 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
         await message.answer("Cancelled.", reply_markup=admin_menu())
         return
 
+    if message.photo:
+        file_id = message.photo[-1].file_id
+        gid = message.media_group_id
+        if gid:
+            if gid in _album_buffer:
+                _album_buffer[gid].append(file_id)
+                return
+            data = await state.get_data()
+            _album_buffer[gid] = [file_id]
+
+            async def _flush_media(g=gid, d=data, msg=message, st=state):
+                await asyncio.sleep(0.5)
+                ids = _album_buffer.pop(g, [])
+                _album_tasks.pop(g, None)
+                if not ids:
+                    return
+                mid = json.dumps(ids) if len(ids) > 1 else ids[0]
+                rid = await add_recipe(
+                    category_id=d["category_id"], name=d["name"],
+                    description=d["description"], ingredients=d["ingredients"],
+                    steps=d["steps"], media_type="photo", media_id=mid,
+                )
+                await st.clear()
+                await msg.answer(f"✅ Recipe «{d['name']}» saved (id={rid})!", reply_markup=admin_menu())
+
+            _album_tasks[gid] = asyncio.create_task(_flush_media())
+            return
+        # Single photo (no album)
+        data = await state.get_data()
+        recipe_id = await add_recipe(
+            category_id=data["category_id"], name=data["name"],
+            description=data["description"], ingredients=data["ingredients"],
+            steps=data["steps"], media_type="photo", media_id=file_id,
+        )
+        await state.clear()
+        await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
+        return
+
     data = await state.get_data()
     media_type = None
     media_id = None
 
-    if message.photo:
-        if _is_duplicate_album(message):
-            return
-        media_type = "photo"
-        media_id = message.photo[-1].file_id
-    elif message.video:
-        if _is_duplicate_album(message):
-            return
+    if message.video:
         media_type = "video"
         media_id = message.video.file_id
     elif message.text and message.text.lower() == "skip":
@@ -505,19 +542,42 @@ async def edit_media_received(message: Message, state: FSMContext) -> None:
         await message.answer("Cancelled.", reply_markup=admin_menu())
         return
 
-    data = await state.get_data()
-    recipe_id = data["recipe_id"]
-
     if message.photo:
-        if _is_duplicate_album(message):
+        file_id = message.photo[-1].file_id
+        gid = message.media_group_id
+        if gid:
+            if gid in _album_buffer:
+                _album_buffer[gid].append(file_id)
+                return
+            data = await state.get_data()
+            recipe_id = data["recipe_id"]
+            _album_buffer[gid] = [file_id]
+
+            async def _flush_edit_media(g=gid, rid=recipe_id, msg=message, st=state):
+                await asyncio.sleep(0.5)
+                ids = _album_buffer.pop(g, [])
+                _album_tasks.pop(g, None)
+                if not ids:
+                    return
+                mid = json.dumps(ids) if len(ids) > 1 else ids[0]
+                await update_recipe_media(rid, "photo", mid)
+                await st.clear()
+                await msg.answer("✅ Media updated!", reply_markup=admin_menu())
+
+            _album_tasks[gid] = asyncio.create_task(_flush_edit_media())
             return
-        await update_recipe_media(recipe_id, "photo", message.photo[-1].file_id)
-    elif message.video:
-        if _is_duplicate_album(message):
-            return
-        await update_recipe_media(recipe_id, "video", message.video.file_id)
+        # Single photo (no album)
+        data = await state.get_data()
+        await update_recipe_media(data["recipe_id"], "photo", file_id)
+        await state.clear()
+        await message.answer("✅ Media updated!", reply_markup=admin_menu())
+        return
+
+    data = await state.get_data()
+    if message.video:
+        await update_recipe_media(data["recipe_id"], "video", message.video.file_id)
     elif message.text and message.text.lower() == "skip":
-        await update_recipe_media(recipe_id, None, None)
+        await update_recipe_media(data["recipe_id"], None, None)
     else:
         await message.answer("Please send a photo, a video, or type *skip*.", parse_mode="Markdown")
         return

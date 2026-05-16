@@ -213,6 +213,23 @@ async def test_show_recipe_with_video():
     cb.message.delete.assert_called_once()
 
 
+async def test_show_recipe_with_multiple_photos():
+    """A recipe with a JSON photo list must be sent as a media group with separate keyboard."""
+    cb = make_callback("recipe:1", user_id=REGULAR_ID)
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "Cook",
+        "media_type": "photo", "media_id": '["f1", "f2", "f3"]', "category_id": 2,
+    }
+    with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
+        with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
+            await show_recipe(cb)
+    cb.message.answer_media_group.assert_called_once()
+    cb.message.answer.assert_called_once()  # keyboard sent separately
+    cb.message.delete.assert_called_once()
+    cb.message.answer_photo.assert_not_called()
+
+
 async def test_show_recipe_admin_sees_delete_button():
     """Admins must see the del_recipe:<id> button in the recipe detail keyboard."""
     cb = make_callback("recipe:1", user_id=ADMIN_ID)
@@ -234,6 +251,7 @@ async def test_show_recipe_admin_sees_delete_button():
 async def test_back_to_categories():
     """back:categories must edit the message to show the category list."""
     cb = make_callback("back:categories")
+    cb.message.caption = None  # text message → _safe_edit calls edit_text
     cats = [{"id": 1, "name": "Soups"}]
     with patch("bot.handlers.user.get_categories", new=AsyncMock(return_value=cats)):
         await back_to_categories(cb)
