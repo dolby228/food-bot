@@ -29,7 +29,6 @@ from bot.handlers.admin import (
     recipe_ingredients,
     recipe_media,
     recipe_name,
-    recipe_steps,
     save_category,
     start_add_category,
     start_add_recipe,
@@ -172,22 +171,15 @@ async def test_recipe_description_cancel():
     state.clear.assert_called_once()
 
 
-async def test_recipe_ingredients_saves_and_advances():
-    """Entering ingredients must store them and advance to waiting_steps."""
+async def test_recipe_ingredients_saves_and_advances_to_media():
+    """Entering ingredients must store them and advance directly to waiting_media."""
     msg = make_message(text="Beets\nCabbage")
     state = make_fsm()
     await recipe_ingredients(msg, state)
     state.update_data.assert_called_once_with(ingredients="Beets\nCabbage")
     state.set_state.assert_called_once()
-
-
-async def test_recipe_steps_saves_and_advances():
-    """Entering steps text must store them and advance to waiting_media."""
-    msg = make_message(text="1. Boil\n2. Serve")
-    state = make_fsm()
-    await recipe_steps(msg, state)
-    state.update_data.assert_called_once_with(steps="1. Boil\n2. Serve")
-    state.set_state.assert_called_once()
+    msg.answer.assert_called_once()
+    assert "photo" in msg.answer.call_args.args[0].lower() or "video" in msg.answer.call_args.args[0].lower()
 
 
 async def test_recipe_media_skip_saves_without_media():
@@ -195,16 +187,14 @@ async def test_recipe_media_skip_saves_without_media():
     msg = make_message(text="skip")
     msg.photo = None
     msg.video = None
-    data = {
-        "category_id": 1, "name": "Borsch",
-        "description": "Classic", "ingredients": "Beets", "steps": "Cook",
-    }
+    data = {"category_id": 1, "name": "Borsch", "description": "Classic", "ingredients": "Beets"}
     state = make_fsm(data=data)
     with patch("bot.handlers.admin.add_recipe", new=AsyncMock(return_value=7)) as mock_add:
         await recipe_media(msg, state)
     mock_add.assert_called_once()
     assert mock_add.call_args.kwargs["media_type"] is None
     assert mock_add.call_args.kwargs["media_id"] is None
+    assert mock_add.call_args.kwargs["steps"] == ""
     state.clear.assert_called_once()
     assert "Borsch" in msg.answer.call_args.args[0]
 
@@ -216,15 +206,13 @@ async def test_recipe_media_with_photo():
     msg.text = None
     msg.video = None
     # media_group_id=None (default) → single photo path, saves immediately
-    data = {
-        "category_id": 1, "name": "Borsch",
-        "description": "Classic", "ingredients": "Beets", "steps": "Cook",
-    }
+    data = {"category_id": 1, "name": "Borsch", "description": "Classic", "ingredients": "Beets"}
     state = make_fsm(data=data)
     with patch("bot.handlers.admin.add_recipe", new=AsyncMock(return_value=8)) as mock_add:
         await recipe_media(msg, state)
     assert mock_add.call_args.kwargs["media_type"] == "photo"
     assert mock_add.call_args.kwargs["media_id"] == "photo_file_id"
+    assert mock_add.call_args.kwargs["steps"] == ""
 
 
 async def test_recipe_media_album_buffers_photos():
@@ -234,10 +222,7 @@ async def test_recipe_media_album_buffers_photos():
     msg.text = None
     msg.video = None
     msg.media_group_id = "album_abc"
-    data = {
-        "category_id": 1, "name": "Borsch",
-        "description": "Classic", "ingredients": "Beets", "steps": "Cook",
-    }
+    data = {"category_id": 1, "name": "Borsch", "description": "Classic", "ingredients": "Beets"}
     state = make_fsm(data=data)
     import bot.handlers.admin as adm
     adm._album_buffer.pop("album_abc", None)
@@ -262,15 +247,13 @@ async def test_recipe_media_with_video():
     msg = make_message(video=video)
     msg.text = None
     msg.photo = None
-    data = {
-        "category_id": 1, "name": "Borsch",
-        "description": "Classic", "ingredients": "Beets", "steps": "Cook",
-    }
+    data = {"category_id": 1, "name": "Borsch", "description": "Classic", "ingredients": "Beets"}
     state = make_fsm(data=data)
     with patch("bot.handlers.admin.add_recipe", new=AsyncMock(return_value=9)) as mock_add:
         await recipe_media(msg, state)
     assert mock_add.call_args.kwargs["media_type"] == "video"
     assert mock_add.call_args.kwargs["media_id"] == "video_file_id"
+    assert mock_add.call_args.kwargs["steps"] == ""
 
 
 async def test_recipe_media_invalid_input_does_not_save():

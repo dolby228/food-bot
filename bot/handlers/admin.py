@@ -82,14 +82,13 @@ class AddRecipe(StatesGroup):
     waiting_name = State()
     waiting_description = State()
     waiting_ingredients = State()
-    waiting_steps = State()
     waiting_media = State()
 
 
 class EditRecipe(StatesGroup):
     """States for the single-field edit flow."""
 
-    waiting_value = State()    # text fields: name, description, ingredients, steps
+    waiting_value = State()    # text fields: name, description, ingredients
     waiting_category = State() # category reassignment
     waiting_media = State()    # photo / video / skip
 
@@ -173,95 +172,15 @@ async def recipe_description(message: Message, state: FSMContext) -> None:
 
 @router.message(AddRecipe.waiting_ingredients)
 async def recipe_ingredients(message: Message, state: FSMContext) -> None:
-    """Store ingredients and advance to the steps step."""
+    """Store ingredients and advance to the media step."""
     if message.text == "❌ Cancel":
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
         return
     await state.update_data(ingredients=message.text.strip())
-    await state.set_state(AddRecipe.waiting_steps)
-    await message.answer(
-        "Enter cooking steps, or send a photo/video, or type *skip*.",
-        parse_mode="Markdown",
-    )
-
-
-@router.message(AddRecipe.waiting_steps)
-async def recipe_steps(message: Message, state: FSMContext) -> None:
-    """Accept steps text, a photo/video (saves recipe immediately), or 'skip'.
-
-    Sending a photo or video here finalises the recipe without a separate
-    media step, which is the common case for short visual recipes.
-    """
-    if message.text == "❌ Cancel":
-        await state.clear()
-        await message.answer("Cancelled.", reply_markup=admin_menu())
-        return
-
-    if message.photo:
-        file_id = message.photo[-1].file_id
-        gid = message.media_group_id
-        if gid:
-            if gid in _album_buffer:
-                _album_buffer[gid].append(file_id)
-                return
-            data = await state.get_data()
-            _album_buffer[gid] = [file_id]
-
-            async def _flush_steps(g=gid, d=data, msg=message, st=state):
-                await asyncio.sleep(0.5)
-                ids = _album_buffer.pop(g, [])
-                _album_tasks.pop(g, None)
-                if not ids:
-                    return
-                mid = json.dumps(ids) if len(ids) > 1 else ids[0]
-                rid = await add_recipe(
-                    category_id=d["category_id"], name=d["name"],
-                    description=d["description"], ingredients=d["ingredients"],
-                    steps="", media_type="photo", media_id=mid,
-                )
-                await st.clear()
-                await msg.answer(f"✅ Recipe «{d['name']}» saved (id={rid})!", reply_markup=admin_menu())
-
-            _album_tasks[gid] = asyncio.create_task(_flush_steps())
-            return
-        # Single photo (no album)
-        data = await state.get_data()
-        recipe_id = await add_recipe(
-            category_id=data["category_id"], name=data["name"],
-            description=data["description"], ingredients=data["ingredients"],
-            steps="", media_type="photo", media_id=file_id,
-        )
-        await state.clear()
-        await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
-        return
-
-    if message.video:
-        data = await state.get_data()
-        recipe_id = await add_recipe(
-            category_id=data["category_id"],
-            name=data["name"],
-            description=data["description"],
-            ingredients=data["ingredients"],
-            steps="",
-            media_type="video",
-            media_id=message.video.file_id,
-        )
-        await state.clear()
-        await message.answer(
-            f"✅ Recipe «{data['name']}» saved (id={recipe_id})!",
-            reply_markup=admin_menu(),
-        )
-        return
-
-    if message.text and message.text.lower() == "skip":
-        await state.update_data(steps="")
-    else:
-        await state.update_data(steps=message.text.strip())
-
     await state.set_state(AddRecipe.waiting_media)
     await message.answer(
-        "Send a photo or video for this recipe, or type *skip* to save without media.",
+        "Send photos, a video, or type *skip* to save without media.",
         parse_mode="Markdown",
     )
 
@@ -294,7 +213,7 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
                 rid = await add_recipe(
                     category_id=d["category_id"], name=d["name"],
                     description=d["description"], ingredients=d["ingredients"],
-                    steps=d["steps"], media_type="photo", media_id=mid,
+                    steps="", media_type="photo", media_id=mid,
                 )
                 await st.clear()
                 await msg.answer(f"✅ Recipe «{d['name']}» saved (id={rid})!", reply_markup=admin_menu())
@@ -306,7 +225,7 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
         recipe_id = await add_recipe(
             category_id=data["category_id"], name=data["name"],
             description=data["description"], ingredients=data["ingredients"],
-            steps=data["steps"], media_type="photo", media_id=file_id,
+            steps="", media_type="photo", media_id=file_id,
         )
         await state.clear()
         await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
@@ -332,7 +251,7 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
         name=data["name"],
         description=data["description"],
         ingredients=data["ingredients"],
-        steps=data["steps"],
+        steps="",
         media_type=media_type,
         media_id=media_id,
     )

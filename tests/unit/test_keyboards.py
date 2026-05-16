@@ -226,8 +226,9 @@ def test_edit_recipe_keyboard_field_buttons():
     """edit_recipe_keyboard() must include buttons for all editable fields."""
     kb = edit_recipe_keyboard(7)
     cb_data = [b.callback_data for b in _inline_buttons(kb)]
-    for field in ("name", "description", "ingredients", "steps", "category", "media"):
+    for field in ("name", "description", "ingredients", "category", "media"):
         assert f"edit_field:7:{field}" in cb_data
+    assert "edit_field:7:steps" not in cb_data
 
 
 def test_edit_recipe_keyboard_cancel_button():

@@ -169,7 +169,7 @@ async def test_show_recipe_text_only():
     cb = make_callback("recipe:1", user_id=REGULAR_ID)
     recipe = {
         "id": 1, "name": "Borsch", "description": "Classic",
-        "ingredients": "Beets", "steps": "Cook it",
+        "ingredients": "Beets", "steps": "",
         "media_type": None, "media_id": None, "category_id": 2,
     }
     with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
@@ -179,7 +179,22 @@ async def test_show_recipe_text_only():
     text = cb.message.edit_text.call_args.args[0]
     assert "Borsch" in text
     assert "Beets" in text
-    assert "Cook it" in text
+    assert "Steps" not in text
+
+
+async def test_show_recipe_with_steps_shown_when_present():
+    """When steps are not empty they must appear in the recipe card."""
+    cb = make_callback("recipe:1", user_id=REGULAR_ID)
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "1. Cook 2. Serve",
+        "media_type": None, "media_id": None, "category_id": 2,
+    }
+    with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
+        with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
+            await show_recipe(cb)
+    text = cb.message.edit_text.call_args.args[0]
+    assert "1. Cook 2. Serve" in text
 
 
 async def test_show_recipe_with_photo():

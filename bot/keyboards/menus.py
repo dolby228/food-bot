@@ -183,7 +183,6 @@ def edit_recipe_keyboard(recipe_id: int) -> InlineKeyboardMarkup:
         ("📛 Name", "name"),
         ("📝 Description", "description"),
         ("🧂 Ingredients", "ingredients"),
-        ("👨‍🍳 Steps", "steps"),
         ("📁 Category", "category"),
         ("🖼 Media", "media"),
     ]

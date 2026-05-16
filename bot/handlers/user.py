@@ -146,11 +146,12 @@ async def show_recipe(callback: CallbackQuery) -> None:
         await callback.answer("Recipe not found.", show_alert=True)
         return
 
+    steps_section = f"\n\n👨‍🍳 *Steps:*\n{recipe['steps']}" if recipe.get("steps") else ""
     text = (
         f"*{recipe['name']}*\n\n"
         f"📝 {recipe['description']}\n\n"
-        f"🧂 *Ingredients:*\n{recipe['ingredients']}\n\n"
-        f"👨‍🍳 *Steps:*\n{recipe['steps']}"
+        f"🧂 *Ingredients:*\n{recipe['ingredients']}"
+        f"{steps_section}"
     )
     kb = recipe_detail_keyboard(
         recipe_id, recipe["category_id"], _is_admin(callback.from_user.id)
