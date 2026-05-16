@@ -161,25 +161,22 @@ async def show_recipe(callback: CallbackQuery) -> None:
     )
 
     if recipe["media_id"] and recipe["media_type"] == "photo":
+        # Send photos without captions (Telegram caption limit is 1024 chars;
+        # text messages support 4096), then recipe text + keyboard below.
         file_ids = _parse_media_ids(recipe["media_id"])
         if len(file_ids) == 1:
-            await callback.message.answer_photo(
-                file_ids[0], caption=text, parse_mode="Markdown", reply_markup=kb
-            )
+            await callback.message.answer_photo(file_ids[0])
         else:
-            # Send all photos first (no captions), then recipe text + keyboard below.
-            # Telegram caps media groups at 10 — split into chunks.
             chunks = [file_ids[i:i + 10] for i in range(0, len(file_ids), 10)]
             for chunk in chunks:
                 await callback.message.answer_media_group(
                     [InputMediaPhoto(media=fid) for fid in chunk]
                 )
-            await callback.message.answer(text, parse_mode="Markdown", reply_markup=kb)
+        await callback.message.answer(text, parse_mode="Markdown", reply_markup=kb)
         await callback.message.delete()
     elif recipe["media_id"] and recipe["media_type"] == "video":
-        await callback.message.answer_video(
-            recipe["media_id"], caption=text, parse_mode="Markdown", reply_markup=kb
-        )
+        await callback.message.answer_video(recipe["media_id"])
+        await callback.message.answer(text, parse_mode="Markdown", reply_markup=kb)
         await callback.message.delete()
     else:
         await callback.message.edit_text(text, parse_mode="Markdown", reply_markup=kb)

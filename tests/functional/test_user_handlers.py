@@ -200,7 +200,7 @@ async def test_show_recipe_with_steps_shown_when_present():
 
 
 async def test_show_recipe_with_photo():
-    """A recipe with a photo must be sent via answer_photo and the old message deleted."""
+    """A recipe with a single photo: photo sent without caption, then text+keyboard separately."""
     cb = make_callback("recipe:1", user_id=REGULAR_ID)
     recipe = {
         "id": 1, "name": "Borsch", "description": "Classic",
@@ -210,13 +210,15 @@ async def test_show_recipe_with_photo():
     with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
         with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
             await show_recipe(cb)
-    cb.message.answer_photo.assert_called_once()
+    cb.message.answer_photo.assert_called_once_with("file123")
+    cb.message.answer.assert_called_once()
+    assert "Borsch" in cb.message.answer.call_args.args[0]
     cb.message.delete.assert_called_once()
     cb.message.edit_text.assert_not_called()
 
 
 async def test_show_recipe_with_video():
-    """A recipe with a video must be sent via answer_video and the old message deleted."""
+    """A recipe with a video: video sent without caption, then text+keyboard separately."""
     cb = make_callback("recipe:1", user_id=REGULAR_ID)
     recipe = {
         "id": 1, "name": "Borsch", "description": "Classic",
@@ -226,12 +228,14 @@ async def test_show_recipe_with_video():
     with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
         with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
             await show_recipe(cb)
-    cb.message.answer_video.assert_called_once()
+    cb.message.answer_video.assert_called_once_with("vid123")
+    cb.message.answer.assert_called_once()
+    assert "Borsch" in cb.message.answer.call_args.args[0]
     cb.message.delete.assert_called_once()
 
 
 async def test_show_recipe_with_multiple_photos():
-    """A recipe with a JSON photo list must be sent as a media group with separate keyboard."""
+    """A recipe with a JSON photo list: media group sent, then text+keyboard below."""
     cb = make_callback("recipe:1", user_id=REGULAR_ID)
     recipe = {
         "id": 1, "name": "Borsch", "description": "Classic",
@@ -242,7 +246,8 @@ async def test_show_recipe_with_multiple_photos():
         with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
             await show_recipe(cb)
     cb.message.answer_media_group.assert_called_once()
-    cb.message.answer.assert_called_once()  # keyboard sent separately
+    cb.message.answer.assert_called_once()
+    assert "Borsch" in cb.message.answer.call_args.args[0]
     cb.message.delete.assert_called_once()
     cb.message.answer_photo.assert_not_called()
 
