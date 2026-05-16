@@ -61,6 +61,12 @@ async def _safe_edit(callback: CallbackQuery, text: str, **kwargs) -> None:
 _album_buffer: dict[str, list[str]] = {}
 _album_tasks: dict[str, asyncio.Task] = {}
 
+# Debounced count notifications: user_id -> pending "Got X photos" task.
+# When multiple albums arrive in rapid succession (Telegram auto-splits >10
+# photos into separate albums), we cancel the previous notification and
+# reschedule — so the user sees only one final count message.
+_notify_tasks: dict[int, asyncio.Task] = {}
+
 
 def _is_admin(user_id: int) -> bool:
     """Return True if the user is listed in ADMIN_IDS."""
@@ -241,10 +247,24 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
                 d = await st.get_data()
                 all_ids = d.get("photo_ids", []) + ids
                 await st.update_data(photo_ids=all_ids)
-                await msg.answer(
-                    f"Got {len(all_ids)} photo(s). Send more or type *done* to save.",
-                    parse_mode="Markdown",
-                )
+                uid = msg.from_user.id
+                if uid in _notify_tasks:
+                    _notify_tasks[uid].cancel()
+
+                async def _notify(u=uid, m=msg, s=st):
+                    try:
+                        await asyncio.sleep(0.3)
+                    except asyncio.CancelledError:
+                        return
+                    _notify_tasks.pop(u, None)
+                    d2 = await s.get_data()
+                    n = len(d2.get("photo_ids", []))
+                    await m.answer(
+                        f"Got {n} photo(s). Send more or type *done* to save.",
+                        parse_mode="Markdown",
+                    )
+
+                _notify_tasks[uid] = asyncio.create_task(_notify())
 
             _album_tasks[gid] = asyncio.create_task(_flush_media())
             return
@@ -529,10 +549,24 @@ async def edit_media_received(message: Message, state: FSMContext) -> None:
                 d = await st.get_data()
                 all_ids = d.get("photo_ids", []) + ids
                 await st.update_data(photo_ids=all_ids)
-                await msg.answer(
-                    f"Got {len(all_ids)} photo(s). Send more or type *done* to save.",
-                    parse_mode="Markdown",
-                )
+                uid = msg.from_user.id
+                if uid in _notify_tasks:
+                    _notify_tasks[uid].cancel()
+
+                async def _notify(u=uid, m=msg, s=st):
+                    try:
+                        await asyncio.sleep(0.3)
+                    except asyncio.CancelledError:
+                        return
+                    _notify_tasks.pop(u, None)
+                    d2 = await s.get_data()
+                    n = len(d2.get("photo_ids", []))
+                    await m.answer(
+                        f"Got {n} photo(s). Send more or type *done* to save.",
+                        parse_mode="Markdown",
+                    )
+
+                _notify_tasks[uid] = asyncio.create_task(_notify())
 
             _album_tasks[gid] = asyncio.create_task(_flush_edit_media())
             return

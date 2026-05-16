@@ -167,15 +167,18 @@ async def show_recipe(callback: CallbackQuery) -> None:
                 file_ids[0], caption=text, parse_mode="Markdown", reply_markup=kb
             )
         else:
-            media_items = [
-                InputMediaPhoto(
-                    media=fid,
-                    caption=text if i == 0 else None,
-                    parse_mode="Markdown" if i == 0 else None,
-                )
-                for i, fid in enumerate(file_ids)
-            ]
-            await callback.message.answer_media_group(media_items)
+            # Telegram caps media groups at 10 items — send in chunks.
+            chunks = [file_ids[i:i + 10] for i in range(0, len(file_ids), 10)]
+            for chunk_idx, chunk in enumerate(chunks):
+                items = [
+                    InputMediaPhoto(
+                        media=fid,
+                        caption=text if (chunk_idx == 0 and photo_idx == 0) else None,
+                        parse_mode="Markdown" if (chunk_idx == 0 and photo_idx == 0) else None,
+                    )
+                    for photo_idx, fid in enumerate(chunk)
+                ]
+                await callback.message.answer_media_group(items)
             await callback.message.answer("📋 Actions:", reply_markup=kb)
         await callback.message.delete()
     elif recipe["media_id"] and recipe["media_type"] == "video":
