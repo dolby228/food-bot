@@ -21,6 +21,7 @@ from bot.keyboards.menus import (
     main_menu,
     recipe_detail_keyboard,
     recipes_keyboard,
+    search_results_keyboard,
 )
 
 
@@ -111,6 +112,19 @@ def test_categories_keyboard_with_back():
 def test_categories_keyboard_empty():
     """An empty category list must produce a keyboard with no buttons."""
     assert _inline_buttons(categories_keyboard([])) == []
+
+
+def test_search_results_keyboard_type():
+    """search_results_keyboard() must return an InlineKeyboardMarkup."""
+    assert isinstance(search_results_keyboard([{"id": 1, "name": "Borsch"}]), InlineKeyboardMarkup)
+
+
+def test_search_results_keyboard_buttons():
+    """Each search result must have a recipe:<id> button."""
+    results = [{"id": 3, "name": "Borsch"}, {"id": 7, "name": "Soup"}]
+    cb_data = [b.callback_data for b in _inline_buttons(search_results_keyboard(results))]
+    assert "recipe:3" in cb_data
+    assert "recipe:7" in cb_data
 
 
 def test_recipes_keyboard_type():

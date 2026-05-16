@@ -68,6 +68,19 @@ def categories_keyboard(
     return builder.as_markup()
 
 
+def search_results_keyboard(results: list[dict]) -> InlineKeyboardMarkup:
+    """Build an inline keyboard listing search results.
+
+    Each button triggers the recipe:<id> callback so the user can open the
+    recipe directly from the search results list.
+    """
+    builder = InlineKeyboardBuilder()
+    for r in results:
+        builder.button(text=r["name"], callback_data=f"recipe:{r['id']}")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
 def recipes_keyboard(recipes: list[dict], category_id: int) -> InlineKeyboardMarkup:
     """Build an inline keyboard listing recipes inside a category.
 

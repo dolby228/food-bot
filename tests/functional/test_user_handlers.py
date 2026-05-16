@@ -103,26 +103,27 @@ async def test_handle_search_no_results():
 
 
 async def test_handle_search_with_results():
-    """Matching recipes must appear in the search result message."""
+    """Matching recipes must produce an inline keyboard with one button per result."""
     msg = make_message(text="soup")
-    results = [{"name": "Tomato Soup"}, {"name": "Pea Soup"}]
+    results = [{"id": 1, "name": "Tomato Soup"}, {"id": 2, "name": "Pea Soup"}]
     with patch("bot.handlers.user.search_recipes", new=AsyncMock(return_value=results)):
         await handle_search(msg)
     msg.answer.assert_called_once()
-    text = msg.answer.call_args.args[0]
-    assert "Tomato Soup" in text
-    assert "Pea Soup" in text
+    kb = msg.answer.call_args.kwargs["reply_markup"]
+    cb_data = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+    assert "recipe:1" in cb_data
+    assert "recipe:2" in cb_data
 
 
 async def test_handle_search_limits_to_10_results():
-    """Only the first 10 results must be shown regardless of how many matched."""
+    """Only the first 10 results must appear as buttons."""
     msg = make_message(text="soup")
-    results = [{"name": f"Soup {i}"} for i in range(15)]
+    results = [{"id": i, "name": f"Soup {i}"} for i in range(15)]
     with patch("bot.handlers.user.search_recipes", new=AsyncMock(return_value=results)):
         await handle_search(msg)
-    text = msg.answer.call_args.args[0]
-    assert "Soup 9" in text
-    assert "Soup 10" not in text
+    kb = msg.answer.call_args.kwargs["reply_markup"]
+    buttons = [btn for row in kb.inline_keyboard for btn in row]
+    assert len(buttons) == 10
 
 
 # ── Category callback ─────────────────────────────────────────────────────────

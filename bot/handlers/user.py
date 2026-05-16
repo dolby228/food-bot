@@ -15,6 +15,7 @@ from bot.keyboards.menus import (
     main_menu,
     recipe_detail_keyboard,
     recipes_keyboard,
+    search_results_keyboard,
 )
 from bot.models.database import get_categories, get_recipe, get_recipes, search_recipes
 from config import ADMIN_IDS
@@ -99,13 +100,15 @@ async def prompt_search(message: Message) -> None:
 
 @router.message(F.text & ~F.text.startswith("/") & ~F.text.in_(_RESERVED_TEXTS))
 async def handle_search(message: Message) -> None:
-    """Search recipes by name or ingredient and display up to 10 results."""
+    """Search recipes by name or ingredient; show tappable results (up to 10)."""
     results = await search_recipes(message.text)
     if not results:
         await message.answer("Nothing found. Try a different keyword.")
         return
-    lines = [f"• {r['name']}" for r in results[:10]]
-    await message.answer("Search results:\n" + "\n".join(lines))
+    await message.answer(
+        f"Found {len(results[:10])} result(s):",
+        reply_markup=search_results_keyboard(results[:10]),
+    )
 
 
 # ── About ─────────────────────────────────────────────────────────────────────
