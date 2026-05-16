@@ -294,3 +294,97 @@ async def test_update_recipe_media_clear(db):
     recipe = await get_recipe(rid)
     assert recipe["media_type"] is None
     assert recipe["media_id"] is None
+
+
+# ── Edge cases ────────────────────────────────────────────────────────────────
+
+async def test_delete_nonexistent_recipe_is_safe(db):
+    """Deleting a recipe ID that does not exist must not raise."""
+    await delete_recipe(9999)
+
+
+async def test_delete_category_nullifies_recipe_category_id(db):
+    """Deleting a category must set category_id to NULL on its recipes
+    (ON DELETE SET NULL), not delete the recipes themselves."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(cat_id, "Borsch", "", "", "")
+    await delete_category(cat_id)
+    recipe = await get_recipe(rid)
+    assert recipe is not None
+    assert recipe["category_id"] is None
+
+
+async def test_get_recipes_ordered_alphabetically(db):
+    """get_recipes() must return recipes sorted by name within a category."""
+    cat_id = await add_category("Soups")
+    await add_recipe(cat_id, "Zucchini Soup", "", "", "")
+    await add_recipe(cat_id, "Apple Soup", "", "", "")
+    await add_recipe(cat_id, "Mushroom Soup", "", "", "")
+    names = [r["name"] for r in await get_recipes(cat_id)]
+    assert names == sorted(names)
+
+
+async def test_search_recipes_case_insensitive(db):
+    """search_recipes() must match regardless of letter case."""
+    cat_id = await add_category("Soups")
+    await add_recipe(cat_id, "Borsch", "Classic", "Beets", "Cook")
+    assert len(await search_recipes("BEETS")) == 1
+    assert len(await search_recipes("beets")) == 1
+    assert len(await search_recipes("Beets")) == 1
+
+
+async def test_search_recipes_ordered_alphabetically(db):
+    """search_recipes() must return results sorted alphabetically by name."""
+    cat_id = await add_category("Soups")
+    await add_recipe(cat_id, "Zuppa", "", "tomato", "")
+    await add_recipe(cat_id, "Bisque", "", "tomato", "")
+    await add_recipe(cat_id, "Minestrone", "", "tomato", "")
+    names = [r["name"] for r in await search_recipes("tomato")]
+    assert names == sorted(names)
+
+
+async def test_search_matches_partial_name(db):
+    """search_recipes() must match a substring of the recipe name."""
+    cat_id = await add_category("Soups")
+    await add_recipe(cat_id, "Classic Borsch", "", "beets", "")
+    assert len(await search_recipes("Classic")) == 1
+    assert len(await search_recipes("Bor")) == 1
+
+
+async def test_update_recipe_field_nonexistent_id_is_safe(db):
+    """update_recipe_field() for a non-existent recipe ID must not raise."""
+    await update_recipe_field(9999, "name", "Ghost")
+
+
+async def test_update_recipe_media_nonexistent_id_is_safe(db):
+    """update_recipe_media() for a non-existent recipe ID must not raise."""
+    await update_recipe_media(9999, "photo", "file_id")
+
+
+async def test_add_recipe_preserves_all_fields(db):
+    """add_recipe() must persist every field passed to it exactly."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(
+        cat_id, "Borsch", "Ukrainian classic", "Beets, cabbage",
+        "1. Boil 2. Serve", media_type="photo", media_id="file_abc",
+    )
+    r = await get_recipe(rid)
+    assert r["category_id"] == cat_id
+    assert r["name"] == "Borsch"
+    assert r["description"] == "Ukrainian classic"
+    assert r["ingredients"] == "Beets, cabbage"
+    assert r["steps"] == "1. Boil 2. Serve"
+    assert r["media_type"] == "photo"
+    assert r["media_id"] == "file_abc"
+
+
+async def test_multiple_categories_independent(db):
+    """Recipes in different categories must not interfere with each other."""
+    cat1 = await add_category("Soups")
+    cat2 = await add_category("Desserts")
+    for i in range(3):
+        await add_recipe(cat1, f"Soup {i}", "", "", "")
+    for i in range(2):
+        await add_recipe(cat2, f"Cake {i}", "", "", "")
+    assert len(await get_recipes(cat1)) == 3
+    assert len(await get_recipes(cat2)) == 2

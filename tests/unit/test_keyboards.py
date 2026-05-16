@@ -272,3 +272,112 @@ def test_edit_categories_keyboard_cancel_button():
     kb = edit_categories_keyboard([{"id": 1, "name": "Soups"}], recipe_id=3)
     cb_data = [b.callback_data for b in _inline_buttons(kb)]
     assert "edit:cancel" in cb_data
+
+
+# ── Empty-list edge cases ─────────────────────────────────────────────────────
+
+def test_search_results_keyboard_empty():
+    """search_results_keyboard() with no results must produce a keyboard with no buttons."""
+    assert _inline_buttons(search_results_keyboard([])) == []
+
+
+def test_recipes_keyboard_empty_produces_only_back_button():
+    """recipes_keyboard() with no recipes must still include the back:categories button."""
+    kb = recipes_keyboard([], category_id=1)
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert "back:categories" in cb_data
+    assert len(cb_data) == 1
+
+
+def test_delete_categories_keyboard_empty_produces_only_cancel():
+    """delete_categories_keyboard() with an empty list must only have the Cancel button."""
+    kb = delete_categories_keyboard([])
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert cb_data == ["del:cancel"]
+
+
+def test_delete_recipes_keyboard_empty_produces_only_back():
+    """delete_recipes_keyboard() with an empty list must only have the back button."""
+    kb = delete_recipes_keyboard([])
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert cb_data == ["del:recipe_cats"]
+
+
+def test_delete_recipe_cats_keyboard_empty_produces_only_cancel():
+    """delete_recipe_cats_keyboard() with an empty list must only have Cancel."""
+    kb = delete_recipe_cats_keyboard([])
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert cb_data == ["del:cancel"]
+
+
+def test_edit_categories_keyboard_empty_produces_only_cancel():
+    """edit_categories_keyboard() with an empty list must only have Cancel."""
+    kb = edit_categories_keyboard([], recipe_id=5)
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert cb_data == ["edit:cancel"]
+
+
+# ── Button text / label checks ────────────────────────────────────────────────
+
+def test_confirm_keyboard_button_texts():
+    """confirm_keyboard() must display 'Yes, delete' and 'No, go back' labels."""
+    kb = confirm_keyboard("del:cat_yes:1", "del:cat_list")
+    texts = [b.text for b in _inline_buttons(kb)]
+    assert any("Yes" in t for t in texts)
+    assert any("No" in t or "back" in t.lower() for t in texts)
+
+
+def test_delete_type_keyboard_button_texts():
+    """delete_type_keyboard() must label Category, Recipe, and Cancel options."""
+    kb = delete_type_keyboard()
+    texts = [b.text for b in _inline_buttons(kb)]
+    assert any("Category" in t or "cat" in t.lower() for t in texts)
+    assert any("Recipe" in t for t in texts)
+    assert any("Cancel" in t for t in texts)
+
+
+def test_recipe_detail_keyboard_user_has_only_back_button():
+    """A non-admin must see exactly one button (⬅️ Back to list) on the recipe detail."""
+    kb = recipe_detail_keyboard(recipe_id=5, category_id=2, is_admin=False)
+    buttons = _inline_buttons(kb)
+    assert len(buttons) == 1
+    assert buttons[0].callback_data == "cat:2"
+
+
+def test_recipe_detail_keyboard_admin_has_three_buttons():
+    """An admin must see three buttons: Back, Edit, and Delete."""
+    kb = recipe_detail_keyboard(recipe_id=5, category_id=2, is_admin=True)
+    assert len(_inline_buttons(kb)) == 3
+
+
+def test_categories_keyboard_adjust_two_columns():
+    """categories_keyboard() with an even number of items must produce rows of 2."""
+    cats = [{"id": i, "name": f"Cat {i}"} for i in range(4)]
+    kb = categories_keyboard(cats)
+    row_lengths = [len(row) for row in kb.inline_keyboard]
+    assert all(n <= 2 for n in row_lengths)
+
+
+def test_edit_recipe_keyboard_five_field_buttons_plus_cancel():
+    """edit_recipe_keyboard() must have exactly 5 field buttons + 1 cancel = 6 total."""
+    kb = edit_recipe_keyboard(1)
+    buttons = _inline_buttons(kb)
+    assert len(buttons) == 6
+
+
+def test_recipes_keyboard_button_texts_match_recipe_names():
+    """Each recipe button text must match the recipe's name."""
+    recipes = [{"id": 1, "name": "Borsch"}, {"id": 2, "name": "Pasta"}]
+    kb = recipes_keyboard(recipes, category_id=1)
+    texts = [b.text for b in _inline_buttons(kb) if b.callback_data != "back:categories"]
+    assert "Borsch" in texts
+    assert "Pasta" in texts
+
+
+def test_delete_categories_keyboard_button_texts_match_names():
+    """Each category button in delete_categories_keyboard() must show the category name."""
+    cats = [{"id": 1, "name": "Soups"}, {"id": 2, "name": "Desserts"}]
+    kb = delete_categories_keyboard(cats)
+    texts = [b.text for b in _inline_buttons(kb) if "cancel" not in b.callback_data]
+    assert "Soups" in texts
+    assert "Desserts" in texts

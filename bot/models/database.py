@@ -57,6 +57,7 @@ async def delete_category(category_id: int) -> None:
     but their category_id is set to NULL by the ON DELETE SET NULL constraint.
     """
     async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
         await db.execute("DELETE FROM categories WHERE id = ?", (category_id,))
         await db.commit()
 

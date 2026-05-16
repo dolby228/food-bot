@@ -704,3 +704,183 @@ async def test_edit_cancel_clears_state_and_edits_message():
     await edit_cancel(cb, state)
     state.clear.assert_called_once()
     cb.message.edit_text.assert_called_once_with("Cancelled.")
+
+
+# ── Missing branch coverage ───────────────────────────────────────────────────
+
+async def test_del_recipe_cats_non_admin():
+    """del:recipe_cats from a non-admin must show a 'Not allowed' alert."""
+    cb = make_callback("del:recipe_cats", user_id=REGULAR_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=[])):
+            await del_recipe_cats(cb)
+    cb.answer.assert_called_once_with("Not allowed.", show_alert=True)
+    cb.message.edit_text.assert_not_called()
+
+
+async def test_del_recipe_confirm_recipe_not_found_uses_id_fallback():
+    """del:recipe_confirm when recipe is missing must fall back to '#{id}' label."""
+    cb = make_callback("del:recipe_confirm:99")
+    with patch("bot.handlers.admin.get_recipe", new=AsyncMock(return_value=None)):
+        await del_recipe_confirm(cb)
+    text = cb.message.edit_text.call_args.args[0]
+    assert "#99" in text
+
+
+async def test_recipe_name_strips_whitespace():
+    """Recipe name must be stripped before being saved to FSM state."""
+    msg = make_message(text="  Borsch  ")
+    state = make_fsm()
+    await recipe_name(msg, state)
+    state.update_data.assert_called_once_with(name="Borsch")
+
+
+async def test_recipe_description_strips_whitespace():
+    """Recipe description must be stripped before being saved to FSM state."""
+    msg = make_message(text="  Classic soup  ")
+    state = make_fsm()
+    await recipe_description(msg, state)
+    state.update_data.assert_called_once_with(description="Classic soup")
+
+
+async def test_recipe_ingredients_strips_whitespace():
+    """Ingredients must be stripped before being saved to FSM state."""
+    msg = make_message(text="  Beets\nCabbage  ")
+    state = make_fsm()
+    await recipe_ingredients(msg, state)
+    state.update_data.assert_called_once_with(ingredients="Beets\nCabbage")
+
+
+async def test_recipe_ingredients_cancel():
+    """❌ Cancel at the ingredients step must clear FSM state."""
+    msg = make_message(text="❌ Cancel")
+    state = make_fsm()
+    await recipe_ingredients(msg, state)
+    state.clear.assert_called_once()
+    assert "Cancelled" in msg.answer.call_args.args[0]
+
+
+async def test_recipe_media_skip_after_photos_collected_reprompts():
+    """Typing 'skip' after photos have already been accumulated must not save
+    (skip is only valid before any photos are collected) and must re-prompt."""
+    msg = make_message(text="skip")
+    msg.photo = None
+    msg.video = None
+    data = {
+        "category_id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "photo_ids": ["f1", "f2"],
+    }
+    state = make_fsm(data=data)
+    with patch("bot.handlers.admin.add_recipe", new=AsyncMock()) as mock_add:
+        await recipe_media(msg, state)
+    mock_add.assert_not_called()
+    state.clear.assert_not_called()
+    assert "2" in msg.answer.call_args.args[0]
+
+
+async def test_recipe_media_album_second_photo_appends_to_buffer():
+    """Subsequent photos in the same album must be appended to the buffer
+    (not start a new flush task)."""
+    photo = [MagicMock(file_id="p2")]
+    msg = make_message(photo=photo)
+    msg.text = None
+    msg.video = None
+    msg.media_group_id = "group_xyz"
+    state = make_fsm(data={"category_id": 1, "name": "Borsch", "description": "d", "ingredients": "i"})
+    import bot.handlers.admin as adm
+    adm._album_buffer["group_xyz"] = ["p1"]
+
+    def _no_task(coro, **kw):
+        coro.close()
+        return MagicMock()
+
+    with patch("bot.handlers.admin.add_recipe", new=AsyncMock()):
+        with patch("asyncio.create_task", side_effect=_no_task):
+            await recipe_media(msg, state)
+    assert adm._album_buffer.get("group_xyz") == ["p1", "p2"]
+    adm._album_buffer.pop("group_xyz", None)
+
+
+async def test_edit_recipe_start_recipe_not_found_uses_id_fallback():
+    """edit_recipe when recipe is missing must fall back to '#{id}' as the name."""
+    cb = make_callback("edit_recipe:99", user_id=ADMIN_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_recipe", new=AsyncMock(return_value=None)):
+            await edit_recipe_start(cb)
+    cb.message.edit_text.assert_called_once()
+    assert "#99" in cb.message.edit_text.call_args.args[0]
+
+
+async def test_edit_field_chosen_non_admin_shows_alert():
+    """edit_field callback from a non-admin must show a 'Not allowed' alert."""
+    cb = make_callback("edit_field:7:name", user_id=REGULAR_ID)
+    state = make_fsm()
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        await edit_field_chosen(cb, state)
+    cb.answer.assert_called_once_with("Not allowed.", show_alert=True)
+    state.set_state.assert_not_called()
+
+
+async def test_edit_field_description_sets_correct_prompt():
+    """Choosing 'description' field must prompt with the description text."""
+    cb = make_callback("edit_field:7:description", user_id=ADMIN_ID)
+    state = make_fsm()
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        await edit_field_chosen(cb, state)
+    state.update_data.assert_called_once_with(recipe_id=7, field="description")
+    assert "description" in cb.message.answer.call_args.args[0].lower()
+
+
+async def test_edit_field_ingredients_sets_correct_prompt():
+    """Choosing 'ingredients' field must prompt with the ingredients text."""
+    cb = make_callback("edit_field:7:ingredients", user_id=ADMIN_ID)
+    state = make_fsm()
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        await edit_field_chosen(cb, state)
+    state.update_data.assert_called_once_with(recipe_id=7, field="ingredients")
+    assert "ingredient" in cb.message.answer.call_args.args[0].lower()
+
+
+async def test_edit_media_received_skip_clears_even_with_collected_photos():
+    """'skip' in the edit media flow must always clear media regardless of
+    whether photos have been collected, because the admin explicitly asked to remove."""
+    msg = make_message(text="skip")
+    msg.photo = None
+    msg.video = None
+    state = make_fsm(data={"recipe_id": 7, "photo_ids": ["p1"]})
+    with patch("bot.handlers.admin.update_recipe_media", new=AsyncMock()) as mock_upd:
+        await edit_media_received(msg, state)
+    mock_upd.assert_called_once_with(7, None, None)
+    state.clear.assert_called_once()
+
+
+async def test_edit_media_received_done_without_photos_shows_error():
+    """Typing 'done' in the edit media flow with no accumulated photos must
+    show an error instead of saving."""
+    msg = make_message(text="done")
+    msg.photo = None
+    msg.video = None
+    state = make_fsm(data={"recipe_id": 7})
+    with patch("bot.handlers.admin.update_recipe_media", new=AsyncMock()) as mock_upd:
+        await edit_media_received(msg, state)
+    mock_upd.assert_not_called()
+    state.clear.assert_not_called()
+    assert "photo" in msg.answer.call_args.args[0].lower()
+
+
+async def test_recipe_category_chosen_parses_large_id():
+    """Category IDs larger than single digits must be parsed correctly."""
+    cb = make_callback("cat:100")
+    state = make_fsm()
+    await recipe_category_chosen(cb, state)
+    state.update_data.assert_called_once_with(category_id=100)
+
+
+async def test_del_recipe_yes_shows_not_allowed_to_non_admin():
+    """del:recipe_yes from a non-admin must show 'Not allowed' and not delete."""
+    cb = make_callback("del:recipe_yes:5", user_id=REGULAR_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.delete_recipe", new=AsyncMock()) as mock_del:
+            await del_recipe_yes(cb)
+    mock_del.assert_not_called()
+    cb.answer.assert_called_once_with("Not allowed.", show_alert=True)

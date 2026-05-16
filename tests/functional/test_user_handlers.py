@@ -4,6 +4,7 @@ Database calls are mocked with AsyncMock so these tests run without a real
 SQLite file. Handler functions are called directly — no Dispatcher is needed.
 """
 
+import json
 from unittest.mock import AsyncMock, patch
 
 import bot.handlers.user as user_module
@@ -279,3 +280,152 @@ async def test_back_to_main_deletes_message():
     cb = make_callback("back:main")
     await back_to_main(cb)
     cb.message.delete.assert_called_once()
+
+
+# ── _safe_edit caption path ───────────────────────────────────────────────────
+
+async def test_show_category_with_caption_deletes_and_resends():
+    """When the current message has a caption (photo/video), show_category must
+    delete the media message and send a fresh text message instead of edit_text."""
+    cb = make_callback("cat:2")
+    cb.message.caption = "some photo caption"
+    recipes = [{"id": 10, "name": "Borsch"}]
+    with patch("bot.handlers.user.get_recipes", new=AsyncMock(return_value=recipes)):
+        await show_category(cb)
+    cb.message.delete.assert_called_once()
+    cb.message.answer.assert_called_once()
+    cb.message.edit_text.assert_not_called()
+
+
+async def test_back_to_categories_with_caption_deletes_and_resends():
+    """When the current message has a caption, back:categories must delete and
+    resend rather than calling edit_text (which fails on media messages)."""
+    cb = make_callback("back:categories")
+    cb.message.caption = "photo caption"
+    cats = [{"id": 1, "name": "Soups"}]
+    with patch("bot.handlers.user.get_categories", new=AsyncMock(return_value=cats)):
+        await back_to_categories(cb)
+    cb.message.delete.assert_called_once()
+    cb.message.answer.assert_called_once()
+    cb.message.edit_text.assert_not_called()
+
+
+# ── Multi-photo chunking ──────────────────────────────────────────────────────
+
+async def test_show_recipe_with_13_photos_sends_two_media_groups():
+    """A recipe with 13 photos must send 2 media groups (10 + 3) since Telegram
+    caps each answer_media_group call at 10 items."""
+    cb = make_callback("recipe:1", user_id=REGULAR_ID)
+    file_ids = [f"file_{i}" for i in range(13)]
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "",
+        "media_type": "photo", "media_id": json.dumps(file_ids), "category_id": 2,
+    }
+    with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
+        with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
+            await show_recipe(cb)
+    assert cb.message.answer_media_group.call_count == 2
+    first_chunk = cb.message.answer_media_group.call_args_list[0].args[0]
+    second_chunk = cb.message.answer_media_group.call_args_list[1].args[0]
+    assert len(first_chunk) == 10
+    assert len(second_chunk) == 3
+
+
+async def test_show_recipe_with_exactly_10_photos_sends_one_media_group():
+    """Exactly 10 photos must be sent as a single media group (no chunking needed)."""
+    cb = make_callback("recipe:1", user_id=REGULAR_ID)
+    file_ids = [f"f{i}" for i in range(10)]
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "",
+        "media_type": "photo", "media_id": json.dumps(file_ids), "category_id": 2,
+    }
+    with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
+        with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
+            await show_recipe(cb)
+    assert cb.message.answer_media_group.call_count == 1
+    assert len(cb.message.answer_media_group.call_args.args[0]) == 10
+
+
+async def test_show_recipe_multi_photo_caption_only_on_first_item():
+    """In a multi-photo recipe the caption (recipe text) must appear only on the
+    very first item; all subsequent InputMediaPhoto objects must have None caption."""
+    cb = make_callback("recipe:1", user_id=REGULAR_ID)
+    file_ids = ["fa", "fb", "fc"]
+    recipe = {
+        "id": 1, "name": "Pasta", "description": "Good",
+        "ingredients": "Flour", "steps": "",
+        "media_type": "photo", "media_id": json.dumps(file_ids), "category_id": 3,
+    }
+    with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
+        with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
+            await show_recipe(cb)
+    items = cb.message.answer_media_group.call_args.args[0]
+    assert items[0].caption is not None
+    assert items[1].caption is None
+    assert items[2].caption is None
+
+
+async def test_show_recipe_multi_photo_keyboard_sent_separately():
+    """After a multi-photo media group the action keyboard must be sent as a
+    separate answer() call (media groups cannot carry reply_markup)."""
+    cb = make_callback("recipe:1", user_id=REGULAR_ID)
+    file_ids = ["f1", "f2"]
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "",
+        "media_type": "photo", "media_id": json.dumps(file_ids), "category_id": 2,
+    }
+    with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
+        with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
+            await show_recipe(cb)
+    # answer() is called with reply_markup for the action keyboard
+    assert cb.message.answer.call_count == 1
+    assert cb.message.answer.call_args.kwargs.get("reply_markup") is not None
+
+
+# ── Admin sees edit button ────────────────────────────────────────────────────
+
+async def test_show_recipe_admin_sees_edit_button():
+    """Admins must see the edit_recipe:<id> button in the recipe detail keyboard."""
+    cb = make_callback("recipe:1", user_id=ADMIN_ID)
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "",
+        "media_type": None, "media_id": None, "category_id": 2,
+    }
+    with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
+        with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
+            await show_recipe(cb)
+    kb = cb.message.edit_text.call_args.kwargs["reply_markup"]
+    cb_data = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+    assert "edit_recipe:1" in cb_data
+
+
+async def test_show_recipe_user_has_no_edit_button():
+    """Regular users must not see the edit_recipe:<id> button."""
+    cb = make_callback("recipe:1", user_id=REGULAR_ID)
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "",
+        "media_type": None, "media_id": None, "category_id": 2,
+    }
+    with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
+        with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
+            await show_recipe(cb)
+    kb = cb.message.edit_text.call_args.kwargs["reply_markup"]
+    cb_data = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+    assert "edit_recipe:1" not in cb_data
+
+
+# ── Search limits ─────────────────────────────────────────────────────────────
+
+async def test_handle_search_shows_recipe_name_as_button_text():
+    """Each search result button must display the recipe name as its text."""
+    msg = make_message(text="borsch")
+    results = [{"id": 5, "name": "Classic Borsch"}]
+    with patch("bot.handlers.user.search_recipes", new=AsyncMock(return_value=results)):
+        await handle_search(msg)
+    buttons = [btn for row in msg.answer.call_args.kwargs["reply_markup"].inline_keyboard for btn in row]
+    assert buttons[0].text == "Classic Borsch"
