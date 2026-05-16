@@ -4,10 +4,14 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, CallbackQuery
 
-from bot.keyboards.menus import admin_menu, cancel_keyboard, categories_keyboard
+from bot.keyboards.menus import (
+    admin_menu, cancel_keyboard, categories_keyboard,
+    delete_type_keyboard, delete_categories_keyboard,
+    delete_recipe_cats_keyboard, delete_recipes_keyboard, confirm_keyboard,
+)
 from bot.models.database import (
     add_category, add_recipe, delete_recipe, delete_category,
-    get_categories, get_recipes,
+    get_categories, get_recipes, get_recipe,
 )
 from config import ADMIN_IDS
 
@@ -40,10 +44,6 @@ class AddRecipe(StatesGroup):
     waiting_ingredients = State()
     waiting_steps = State()
     waiting_media = State()
-
-
-class DeleteItem(StatesGroup):
-    waiting_choice = State()
 
 
 # ── Add Category ──────────────────────────────────────────────────────────────
@@ -220,25 +220,104 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
 async def start_delete(message: Message) -> None:
     if not _is_admin(message.from_user.id):
         return
+    await message.answer("What do you want to delete?", reply_markup=delete_type_keyboard())
+
+
+@router.callback_query(F.data == "del:cat_list")
+async def del_cat_list(callback: CallbackQuery) -> None:
+    if not _is_admin(callback.from_user.id):
+        await callback.answer("Not allowed.", show_alert=True)
+        return
     categories = await get_categories()
     if not categories:
-        await message.answer("Nothing to delete.")
+        await callback.answer("No categories to delete.", show_alert=True)
         return
-    lines = "\n".join(f"cat:{c['id']} — {c['name']}" for c in categories)
-    await message.answer(
-        f"To delete a *category*, reply with its id (e.g. `cat:2`).\n\n{lines}\n\n"
-        "To delete a *recipe* reply with `recipe:<id>`.",
-        parse_mode="Markdown",
-        reply_markup=cancel_keyboard(),
+    await callback.message.edit_text("Choose a category to delete:", reply_markup=delete_categories_keyboard(categories))
+
+
+@router.callback_query(F.data.startswith("del:cat_confirm:"))
+async def del_cat_confirm(callback: CallbackQuery) -> None:
+    cat_id = int(callback.data.split(":")[2])
+    categories = await get_categories()
+    cat = next((c for c in categories if c["id"] == cat_id), None)
+    name = cat["name"] if cat else f"#{cat_id}"
+    await callback.message.edit_text(
+        f"Delete category «{name}»?\nAll its recipes will lose their category.",
+        reply_markup=confirm_keyboard(f"del:cat_yes:{cat_id}", "del:cat_list"),
     )
 
 
+@router.callback_query(F.data.startswith("del:cat_yes:"))
+async def del_cat_yes(callback: CallbackQuery) -> None:
+    if not _is_admin(callback.from_user.id):
+        await callback.answer("Not allowed.", show_alert=True)
+        return
+    cat_id = int(callback.data.split(":")[2])
+    await delete_category(cat_id)
+    await callback.message.edit_text("✅ Category deleted.")
+
+
+@router.callback_query(F.data == "del:recipe_cats")
+async def del_recipe_cats(callback: CallbackQuery) -> None:
+    if not _is_admin(callback.from_user.id):
+        await callback.answer("Not allowed.", show_alert=True)
+        return
+    categories = await get_categories()
+    if not categories:
+        await callback.answer("No categories.", show_alert=True)
+        return
+    await callback.message.edit_text("Choose a category:", reply_markup=delete_recipe_cats_keyboard(categories))
+
+
+@router.callback_query(F.data.startswith("del:recipe_list:"))
+async def del_recipe_list(callback: CallbackQuery) -> None:
+    cat_id = int(callback.data.split(":")[2])
+    recipes = await get_recipes(cat_id)
+    if not recipes:
+        await callback.answer("No recipes in this category.", show_alert=True)
+        return
+    await callback.message.edit_text("Choose a recipe to delete:", reply_markup=delete_recipes_keyboard(recipes))
+
+
+@router.callback_query(F.data.startswith("del:recipe_confirm:"))
+async def del_recipe_confirm(callback: CallbackQuery) -> None:
+    recipe_id = int(callback.data.split(":")[2])
+    recipe = await get_recipe(recipe_id)
+    name = recipe["name"] if recipe else f"#{recipe_id}"
+    await callback.message.edit_text(
+        f"Delete recipe «{name}»?",
+        reply_markup=confirm_keyboard(f"del:recipe_yes:{recipe_id}", "del:recipe_cats"),
+    )
+
+
+@router.callback_query(F.data.startswith("del:recipe_yes:"))
+async def del_recipe_yes(callback: CallbackQuery) -> None:
+    if not _is_admin(callback.from_user.id):
+        await callback.answer("Not allowed.", show_alert=True)
+        return
+    recipe_id = int(callback.data.split(":")[2])
+    await delete_recipe(recipe_id)
+    await callback.message.edit_text("✅ Recipe deleted.")
+
+
+@router.callback_query(F.data == "del:cancel")
+async def del_cancel(callback: CallbackQuery) -> None:
+    await callback.message.edit_text("Cancelled.")
+
+
+# inline delete button on recipe detail view
 @router.callback_query(F.data.startswith("del_recipe:"))
-async def delete_recipe_cb(callback: CallbackQuery) -> None:
+async def del_recipe_from_detail(callback: CallbackQuery) -> None:
     if not _is_admin(callback.from_user.id):
         await callback.answer("Not allowed.", show_alert=True)
         return
     recipe_id = int(callback.data.split(":")[1])
-    await delete_recipe(recipe_id)
-    await callback.answer("Recipe deleted.", show_alert=True)
-    await callback.message.delete()
+    recipe = await get_recipe(recipe_id)
+    name = recipe["name"] if recipe else f"#{recipe_id}"
+    await callback.message.edit_caption(
+        caption=f"Delete recipe «{name}»?",
+        reply_markup=confirm_keyboard(f"del:recipe_yes:{recipe_id}", "del:cancel"),
+    ) if callback.message.caption else await callback.message.edit_text(
+        f"Delete recipe «{name}»?",
+        reply_markup=confirm_keyboard(f"del:recipe_yes:{recipe_id}", "del:cancel"),
+    )
