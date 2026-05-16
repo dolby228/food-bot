@@ -34,6 +34,20 @@ from config import ADMIN_IDS
 
 router = Router()
 
+
+async def _safe_edit(callback: CallbackQuery, text: str, **kwargs) -> None:
+    """Edit the message text safely for both text and media messages.
+
+    Photo/video messages store content in caption, not text, so calling
+    edit_text() on them raises TelegramBadRequest. We delete the media
+    message and send a fresh text message instead.
+    """
+    if callback.message.caption is not None:
+        await callback.message.delete()
+        await callback.message.answer(text, **kwargs)
+    else:
+        await callback.message.edit_text(text, **kwargs)
+
 # Module-level set used to deduplicate Telegram album messages.
 # When a user sends multiple photos at once each arrives as a separate
 # message sharing the same media_group_id — we only process the first one.
@@ -382,13 +396,13 @@ async def del_recipe_yes(callback: CallbackQuery) -> None:
         return
     recipe_id = int(callback.data.split(":")[2])
     await delete_recipe(recipe_id)
-    await callback.message.edit_text("✅ Recipe deleted.")
+    await _safe_edit(callback, "✅ Recipe deleted.")
 
 
 @router.callback_query(F.data == "del:cancel")
 async def del_cancel(callback: CallbackQuery) -> None:
     """Cancel the delete flow and dismiss the inline keyboard."""
-    await callback.message.edit_text("Cancelled.")
+    await _safe_edit(callback, "Cancelled.")
 
 
 @router.callback_query(F.data.startswith("del_recipe:"))

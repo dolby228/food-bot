@@ -31,6 +31,20 @@ def _is_admin(user_id: int) -> bool:
     return user_id in ADMIN_IDS
 
 
+async def _safe_edit(callback: CallbackQuery, text: str, **kwargs) -> None:
+    """Edit the message text safely for both text and media messages.
+
+    Photo/video messages store content in caption, not text, so calling
+    edit_text() on them raises TelegramBadRequest. We delete the media
+    message and send a fresh text message instead.
+    """
+    if callback.message.caption is not None:
+        await callback.message.delete()
+        await callback.message.answer(text, **kwargs)
+    else:
+        await callback.message.edit_text(text, **kwargs)
+
+
 # ── Commands ──────────────────────────────────────────────────────────────────
 
 @router.message(CommandStart())
@@ -100,8 +114,8 @@ async def show_category(callback: CallbackQuery) -> None:
     if not recipes:
         await callback.answer("No recipes in this category yet.", show_alert=True)
         return
-    await callback.message.edit_text(
-        "Choose a recipe:",
+    await _safe_edit(
+        callback, "Choose a recipe:",
         reply_markup=recipes_keyboard(recipes, category_id),
     )
 
