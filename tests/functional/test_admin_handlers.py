@@ -18,6 +18,12 @@ from bot.handlers.admin import (
     del_recipe_from_detail,
     del_recipe_list,
     del_recipe_yes,
+    edit_cancel,
+    edit_category_chosen,
+    edit_field_chosen,
+    edit_media_received,
+    edit_recipe_start,
+    edit_value_received,
     recipe_category_chosen,
     recipe_description,
     recipe_ingredients,
@@ -435,3 +441,182 @@ async def test_del_recipe_from_detail_non_admin():
     with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
         await del_recipe_from_detail(cb)
     cb.answer.assert_called_once_with("Not allowed.", show_alert=True)
+
+
+# ── Edit Recipe flow ──────────────────────────────────────────────────────────
+
+async def test_edit_recipe_start_shows_field_picker():
+    """✏️ Edit on a recipe must display the field picker keyboard."""
+    cb = make_callback("edit_recipe:7", user_id=ADMIN_ID)
+    recipe = {"id": 7, "name": "Borsch", "category_id": 1}
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_recipe", new=AsyncMock(return_value=recipe)):
+            await edit_recipe_start(cb)
+    cb.message.edit_text.assert_called_once()
+    assert "Borsch" in cb.message.edit_text.call_args.args[0]
+
+
+async def test_edit_recipe_start_non_admin():
+    """edit_recipe from a non-admin must show a 'Not allowed' alert."""
+    cb = make_callback("edit_recipe:7", user_id=REGULAR_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        await edit_recipe_start(cb)
+    cb.answer.assert_called_once_with("Not allowed.", show_alert=True)
+
+
+async def test_edit_field_text_sets_waiting_value_state():
+    """Choosing a text field must enter EditRecipe.waiting_value FSM state."""
+    cb = make_callback("edit_field:7:name", user_id=ADMIN_ID)
+    state = make_fsm()
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        await edit_field_chosen(cb, state)
+    state.set_state.assert_called_once()
+    state.update_data.assert_called_once_with(recipe_id=7, field="name")
+    cb.message.answer.assert_called_once()
+
+
+async def test_edit_field_category_shows_category_picker():
+    """Choosing 'category' field must show the category picker keyboard."""
+    cb = make_callback("edit_field:7:category", user_id=ADMIN_ID)
+    state = make_fsm()
+    cats = [{"id": 1, "name": "Soups"}]
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=cats)):
+            await edit_field_chosen(cb, state)
+    state.set_state.assert_called_once()
+    cb.message.edit_text.assert_called_once()
+    assert "category" in cb.message.edit_text.call_args.args[0].lower()
+
+
+async def test_edit_field_category_no_categories_shows_alert():
+    """Choosing 'category' with no categories must show an alert."""
+    cb = make_callback("edit_field:7:category", user_id=ADMIN_ID)
+    state = make_fsm()
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=[])):
+            await edit_field_chosen(cb, state)
+    cb.answer.assert_called_once_with("No categories available.", show_alert=True)
+    state.set_state.assert_not_called()
+
+
+async def test_edit_field_media_sets_waiting_media_state():
+    """Choosing 'media' field must enter EditRecipe.waiting_media FSM state."""
+    cb = make_callback("edit_field:7:media", user_id=ADMIN_ID)
+    state = make_fsm()
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        await edit_field_chosen(cb, state)
+    state.set_state.assert_called_once()
+    state.update_data.assert_called_once_with(recipe_id=7)
+
+
+async def test_edit_value_received_saves_field():
+    """Submitting a new text value must call update_recipe_field and confirm."""
+    msg = make_message(text="New Borsch Name")
+    state = make_fsm(data={"recipe_id": 7, "field": "name"})
+    with patch("bot.handlers.admin.update_recipe_field", new=AsyncMock()) as mock_upd:
+        await edit_value_received(msg, state)
+    mock_upd.assert_called_once_with(7, "name", "New Borsch Name")
+    state.clear.assert_called_once()
+    assert "✅" in msg.answer.call_args.args[0]
+
+
+async def test_edit_value_received_strips_whitespace():
+    """The new field value must be stripped of surrounding whitespace."""
+    msg = make_message(text="  Trimmed  ")
+    state = make_fsm(data={"recipe_id": 7, "field": "name"})
+    with patch("bot.handlers.admin.update_recipe_field", new=AsyncMock()) as mock_upd:
+        await edit_value_received(msg, state)
+    mock_upd.assert_called_once_with(7, "name", "Trimmed")
+
+
+async def test_edit_value_received_cancel():
+    """❌ Cancel at the edit value step must clear FSM state without updating."""
+    msg = make_message(text="❌ Cancel")
+    state = make_fsm()
+    with patch("bot.handlers.admin.update_recipe_field", new=AsyncMock()) as mock_upd:
+        await edit_value_received(msg, state)
+    mock_upd.assert_not_called()
+    state.clear.assert_called_once()
+    assert "Cancelled" in msg.answer.call_args.args[0]
+
+
+async def test_edit_category_chosen_saves_category():
+    """Choosing a category in the edit flow must call update_recipe_field."""
+    cb = make_callback("edit_cat:7:3")
+    state = make_fsm()
+    with patch("bot.handlers.admin.update_recipe_field", new=AsyncMock()) as mock_upd:
+        await edit_category_chosen(cb, state)
+    mock_upd.assert_called_once_with(7, "category_id", "3")
+    state.clear.assert_called_once()
+    cb.message.edit_text.assert_called_once()
+    assert "✅" in cb.message.edit_text.call_args.args[0]
+
+
+async def test_edit_media_received_photo():
+    """Sending a photo in the media edit step must call update_recipe_media."""
+    photo = [MagicMock(file_id="new_photo_id")]
+    msg = make_message(photo=photo)
+    msg.text = None
+    msg.video = None
+    state = make_fsm(data={"recipe_id": 7})
+    with patch("bot.handlers.admin.update_recipe_media", new=AsyncMock()) as mock_upd:
+        await edit_media_received(msg, state)
+    mock_upd.assert_called_once_with(7, "photo", "new_photo_id")
+    state.clear.assert_called_once()
+
+
+async def test_edit_media_received_video():
+    """Sending a video in the media edit step must call update_recipe_media."""
+    video = MagicMock(file_id="new_video_id")
+    msg = make_message(video=video)
+    msg.text = None
+    msg.photo = None
+    state = make_fsm(data={"recipe_id": 7})
+    with patch("bot.handlers.admin.update_recipe_media", new=AsyncMock()) as mock_upd:
+        await edit_media_received(msg, state)
+    mock_upd.assert_called_once_with(7, "video", "new_video_id")
+    state.clear.assert_called_once()
+
+
+async def test_edit_media_received_skip_clears_media():
+    """Typing 'skip' in the media edit step must clear the media attachment."""
+    msg = make_message(text="skip")
+    msg.photo = None
+    msg.video = None
+    state = make_fsm(data={"recipe_id": 7})
+    with patch("bot.handlers.admin.update_recipe_media", new=AsyncMock()) as mock_upd:
+        await edit_media_received(msg, state)
+    mock_upd.assert_called_once_with(7, None, None)
+    state.clear.assert_called_once()
+
+
+async def test_edit_media_received_invalid_does_not_save():
+    """An unrecognised message in the media edit step must not call update_recipe_media."""
+    msg = make_message(text="not valid")
+    msg.photo = None
+    msg.video = None
+    state = make_fsm(data={"recipe_id": 7})
+    with patch("bot.handlers.admin.update_recipe_media", new=AsyncMock()) as mock_upd:
+        await edit_media_received(msg, state)
+    mock_upd.assert_not_called()
+    state.clear.assert_not_called()
+
+
+async def test_edit_media_received_cancel():
+    """❌ Cancel in the media edit step must clear FSM state without updating."""
+    msg = make_message(text="❌ Cancel")
+    state = make_fsm()
+    with patch("bot.handlers.admin.update_recipe_media", new=AsyncMock()) as mock_upd:
+        await edit_media_received(msg, state)
+    mock_upd.assert_not_called()
+    state.clear.assert_called_once()
+    assert "Cancelled" in msg.answer.call_args.args[0]
+
+
+async def test_edit_cancel_clears_state_and_edits_message():
+    """edit:cancel must clear FSM state and show 'Cancelled'."""
+    cb = make_callback("edit:cancel")
+    state = make_fsm()
+    await edit_cancel(cb, state)
+    state.clear.assert_called_once()
+    cb.message.edit_text.assert_called_once_with("Cancelled.")

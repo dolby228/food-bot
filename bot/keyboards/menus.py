@@ -91,12 +91,15 @@ def recipe_detail_keyboard(
 ) -> InlineKeyboardMarkup:
     """Build the inline keyboard shown below a recipe detail message.
 
-    Always includes a ⬅️ Back button. Admins additionally see a 🗑 Delete
-    button that opens the deletion confirmation flow.
+    Always includes a ⬅️ Back button. Admins additionally see ✏️ Edit and
+    🗑 Delete buttons.
     """
     builder = InlineKeyboardBuilder()
     builder.button(text="⬅️ Back to list", callback_data=f"cat:{category_id}")
     if is_admin:
+        builder.button(
+            text="✏️ Edit recipe", callback_data=f"edit_recipe:{recipe_id}"
+        )
         builder.button(
             text="🗑 Delete recipe", callback_data=f"del_recipe:{recipe_id}"
         )
@@ -168,4 +171,45 @@ def confirm_keyboard(yes_data: str, back_data: str) -> InlineKeyboardMarkup:
     builder.button(text="✅ Yes, delete", callback_data=yes_data)
     builder.button(text="⬅️ No, go back", callback_data=back_data)
     builder.adjust(1)
+    return builder.as_markup()
+
+
+# ── Edit flow inline keyboards ────────────────────────────────────────────────
+
+def edit_recipe_keyboard(recipe_id: int) -> InlineKeyboardMarkup:
+    """Show all editable fields so the admin can pick which one to change."""
+    builder = InlineKeyboardBuilder()
+    fields = [
+        ("📛 Name", "name"),
+        ("📝 Description", "description"),
+        ("🧂 Ingredients", "ingredients"),
+        ("👨‍🍳 Steps", "steps"),
+        ("📁 Category", "category"),
+        ("🖼 Media", "media"),
+    ]
+    for label, field in fields:
+        builder.button(
+            text=label, callback_data=f"edit_field:{recipe_id}:{field}"
+        )
+    builder.adjust(2)
+    builder.row(
+        InlineKeyboardButton(text="❌ Cancel", callback_data="edit:cancel")
+    )
+    return builder.as_markup()
+
+
+def edit_categories_keyboard(
+    categories: list[dict], recipe_id: int
+) -> InlineKeyboardMarkup:
+    """List categories so the admin can reassign a recipe to a different one."""
+    builder = InlineKeyboardBuilder()
+    for cat in categories:
+        builder.button(
+            text=cat["name"],
+            callback_data=f"edit_cat:{recipe_id}:{cat['id']}",
+        )
+    builder.adjust(1)
+    builder.row(
+        InlineKeyboardButton(text="❌ Cancel", callback_data="edit:cancel")
+    )
     return builder.as_markup()

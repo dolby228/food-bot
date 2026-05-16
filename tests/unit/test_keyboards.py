@@ -16,6 +16,8 @@ from bot.keyboards.menus import (
     delete_recipe_cats_keyboard,
     delete_recipes_keyboard,
     delete_type_keyboard,
+    edit_categories_keyboard,
+    edit_recipe_keyboard,
     main_menu,
     recipe_detail_keyboard,
     recipes_keyboard,
@@ -155,6 +157,20 @@ def test_recipe_detail_keyboard_delete_for_admin():
     assert "del_recipe:5" in cb_data
 
 
+def test_recipe_detail_keyboard_edit_for_admin():
+    """Admins must see the edit_recipe:<id> button on the recipe detail."""
+    kb = recipe_detail_keyboard(recipe_id=5, category_id=2, is_admin=True)
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert "edit_recipe:5" in cb_data
+
+
+def test_recipe_detail_keyboard_no_edit_for_user():
+    """Regular users must not see the edit button on the recipe detail."""
+    kb = recipe_detail_keyboard(recipe_id=5, category_id=2, is_admin=False)
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert "edit_recipe:5" not in cb_data
+
+
 # ── Delete flow inline keyboards ──────────────────────────────────────────────
 
 def test_delete_type_keyboard_buttons():
@@ -197,3 +213,47 @@ def test_confirm_keyboard_buttons():
     cb_data = [b.callback_data for b in _inline_buttons(kb)]
     assert "del:cat_yes:1" in cb_data
     assert "del:cat_list" in cb_data
+
+
+# ── Edit flow inline keyboards ────────────────────────────────────────────────
+
+def test_edit_recipe_keyboard_type():
+    """edit_recipe_keyboard() must return an InlineKeyboardMarkup."""
+    assert isinstance(edit_recipe_keyboard(1), InlineKeyboardMarkup)
+
+
+def test_edit_recipe_keyboard_field_buttons():
+    """edit_recipe_keyboard() must include buttons for all editable fields."""
+    kb = edit_recipe_keyboard(7)
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    for field in ("name", "description", "ingredients", "steps", "category", "media"):
+        assert f"edit_field:7:{field}" in cb_data
+
+
+def test_edit_recipe_keyboard_cancel_button():
+    """edit_recipe_keyboard() must include an edit:cancel button."""
+    kb = edit_recipe_keyboard(7)
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert "edit:cancel" in cb_data
+
+
+def test_edit_categories_keyboard_type():
+    """edit_categories_keyboard() must return an InlineKeyboardMarkup."""
+    cats = [{"id": 1, "name": "Soups"}]
+    assert isinstance(edit_categories_keyboard(cats, recipe_id=3), InlineKeyboardMarkup)
+
+
+def test_edit_categories_keyboard_buttons():
+    """Each category must have an edit_cat:<recipe_id>:<cat_id> button."""
+    cats = [{"id": 1, "name": "Soups"}, {"id": 2, "name": "Desserts"}]
+    kb = edit_categories_keyboard(cats, recipe_id=5)
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert "edit_cat:5:1" in cb_data
+    assert "edit_cat:5:2" in cb_data
+
+
+def test_edit_categories_keyboard_cancel_button():
+    """edit_categories_keyboard() must include an edit:cancel button."""
+    kb = edit_categories_keyboard([{"id": 1, "name": "Soups"}], recipe_id=3)
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert "edit:cancel" in cb_data

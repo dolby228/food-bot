@@ -20,6 +20,8 @@ from bot.keyboards.menus import (
     delete_recipe_cats_keyboard,
     delete_recipes_keyboard,
     delete_type_keyboard,
+    edit_categories_keyboard,
+    edit_recipe_keyboard,
 )
 from bot.models.database import (
     add_category,
@@ -29,6 +31,8 @@ from bot.models.database import (
     get_categories,
     get_recipe,
     get_recipes,
+    update_recipe_field,
+    update_recipe_media,
 )
 from config import ADMIN_IDS
 
@@ -90,6 +94,14 @@ class AddRecipe(StatesGroup):
     waiting_ingredients = State()
     waiting_steps = State()
     waiting_media = State()
+
+
+class EditRecipe(StatesGroup):
+    """States for the single-field edit flow."""
+
+    waiting_value = State()    # text fields: name, description, ingredients, steps
+    waiting_category = State() # category reassignment
+    waiting_media = State()    # photo / video / skip
 
 
 # ── Add Category ──────────────────────────────────────────────────────────────
@@ -402,6 +414,122 @@ async def del_recipe_yes(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "del:cancel")
 async def del_cancel(callback: CallbackQuery) -> None:
     """Cancel the delete flow and dismiss the inline keyboard."""
+    await _safe_edit(callback, "Cancelled.")
+
+
+# ── Edit Recipe flow ──────────────────────────────────────────────────────────
+
+@router.callback_query(F.data.startswith("edit_recipe:"))
+async def edit_recipe_start(callback: CallbackQuery) -> None:
+    """Show the field-picker menu when the admin taps ✏️ Edit recipe."""
+    if not _is_admin(callback.from_user.id):
+        await callback.answer("Not allowed.", show_alert=True)
+        return
+    recipe_id = int(callback.data.split(":")[1])
+    recipe = await get_recipe(recipe_id)
+    name = recipe["name"] if recipe else f"#{recipe_id}"
+    await _safe_edit(
+        callback,
+        f"Editing «{name}». Choose a field to update:",
+        reply_markup=edit_recipe_keyboard(recipe_id),
+    )
+
+
+@router.callback_query(F.data.startswith("edit_field:"))
+async def edit_field_chosen(callback: CallbackQuery, state: FSMContext) -> None:
+    """Store the target field and recipe_id, then ask for the new value."""
+    if not _is_admin(callback.from_user.id):
+        await callback.answer("Not allowed.", show_alert=True)
+        return
+    _, recipe_id_str, field = callback.data.split(":")
+    recipe_id = int(recipe_id_str)
+
+    if field == "category":
+        categories = await get_categories()
+        if not categories:
+            await callback.answer("No categories available.", show_alert=True)
+            return
+        await state.set_state(EditRecipe.waiting_category)
+        await state.update_data(recipe_id=recipe_id)
+        await _safe_edit(
+            callback,
+            "Choose a new category:",
+            reply_markup=edit_categories_keyboard(categories, recipe_id),
+        )
+        return
+
+    if field == "media":
+        await state.set_state(EditRecipe.waiting_media)
+        await state.update_data(recipe_id=recipe_id)
+        await _safe_edit(callback, "Send a new photo or video, or type *skip* to remove media.")
+        return
+
+    prompts = {
+        "name": "Enter a new name:",
+        "description": "Enter a new description:",
+        "ingredients": "Enter new ingredients (one per line):",
+        "steps": "Enter new cooking steps:",
+    }
+    await state.set_state(EditRecipe.waiting_value)
+    await state.update_data(recipe_id=recipe_id, field=field)
+    await callback.message.answer(prompts[field], reply_markup=cancel_keyboard())
+
+
+@router.message(EditRecipe.waiting_value)
+async def edit_value_received(message: Message, state: FSMContext) -> None:
+    """Save the new text value for the chosen field."""
+    if message.text == "❌ Cancel":
+        await state.clear()
+        await message.answer("Cancelled.", reply_markup=admin_menu())
+        return
+    data = await state.get_data()
+    await update_recipe_field(data["recipe_id"], data["field"], message.text.strip())
+    await state.clear()
+    await message.answer("✅ Recipe updated!", reply_markup=admin_menu())
+
+
+@router.callback_query(StateFilter(EditRecipe.waiting_category), F.data.startswith("edit_cat:"))
+async def edit_category_chosen(callback: CallbackQuery, state: FSMContext) -> None:
+    """Reassign the recipe to the chosen category."""
+    _, recipe_id_str, cat_id_str = callback.data.split(":")
+    await update_recipe_field(int(recipe_id_str), "category_id", cat_id_str)
+    await state.clear()
+    await _safe_edit(callback, "✅ Category updated!")
+
+
+@router.message(EditRecipe.waiting_media)
+async def edit_media_received(message: Message, state: FSMContext) -> None:
+    """Replace the recipe media with a new photo, video, or clear it on 'skip'."""
+    if message.text == "❌ Cancel":
+        await state.clear()
+        await message.answer("Cancelled.", reply_markup=admin_menu())
+        return
+
+    data = await state.get_data()
+    recipe_id = data["recipe_id"]
+
+    if message.photo:
+        if _is_duplicate_album(message):
+            return
+        await update_recipe_media(recipe_id, "photo", message.photo[-1].file_id)
+    elif message.video:
+        if _is_duplicate_album(message):
+            return
+        await update_recipe_media(recipe_id, "video", message.video.file_id)
+    elif message.text and message.text.lower() == "skip":
+        await update_recipe_media(recipe_id, None, None)
+    else:
+        await message.answer("Please send a photo, a video, or type *skip*.", parse_mode="Markdown")
+        return
+
+    await state.clear()
+    await message.answer("✅ Media updated!", reply_markup=admin_menu())
+
+
+@router.callback_query(F.data == "edit:cancel")
+async def edit_cancel(callback: CallbackQuery, state: FSMContext) -> None:
+    """Cancel the edit flow and clear any FSM state."""
+    await state.clear()
     await _safe_edit(callback, "Cancelled.")
 
 

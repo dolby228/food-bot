@@ -16,6 +16,8 @@ from bot.models.database import (
     get_recipe,
     get_recipes,
     search_recipes,
+    update_recipe_field,
+    update_recipe_media,
 )
 
 
@@ -211,3 +213,84 @@ async def test_search_returns_all_matching(db):
         await add_recipe(cat_id, f"Soup {i}", "", "water", "Boil")
     results = await search_recipes("water")
     assert len(results) == 5
+
+
+# ── Update recipe ─────────────────────────────────────────────────────────────
+
+async def test_update_recipe_field_name(db):
+    """update_recipe_field() must persist a new name for the recipe."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(cat_id, "Old Name", "Desc", "Ing", "Steps")
+    await update_recipe_field(rid, "name", "New Name")
+    assert (await get_recipe(rid))["name"] == "New Name"
+
+
+async def test_update_recipe_field_description(db):
+    """update_recipe_field() must persist a new description."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(cat_id, "Borsch", "Old", "Beets", "Cook")
+    await update_recipe_field(rid, "description", "New description")
+    assert (await get_recipe(rid))["description"] == "New description"
+
+
+async def test_update_recipe_field_ingredients(db):
+    """update_recipe_field() must persist new ingredients."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(cat_id, "Borsch", "Classic", "Old ing", "Cook")
+    await update_recipe_field(rid, "ingredients", "New ing")
+    assert (await get_recipe(rid))["ingredients"] == "New ing"
+
+
+async def test_update_recipe_field_steps(db):
+    """update_recipe_field() must persist new steps."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(cat_id, "Borsch", "Classic", "Beets", "Old steps")
+    await update_recipe_field(rid, "steps", "New steps")
+    assert (await get_recipe(rid))["steps"] == "New steps"
+
+
+async def test_update_recipe_field_category(db):
+    """update_recipe_field() with category_id must move the recipe to a new category."""
+    cat1 = await add_category("Soups")
+    cat2 = await add_category("Desserts")
+    rid = await add_recipe(cat1, "Borsch", "Classic", "Beets", "Cook")
+    await update_recipe_field(rid, "category_id", str(cat2))
+    assert (await get_recipe(rid))["category_id"] == cat2
+
+
+async def test_update_recipe_field_invalid_raises(db):
+    """update_recipe_field() must raise ValueError for an unknown field name."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(cat_id, "Borsch", "", "", "")
+    with pytest.raises(ValueError):
+        await update_recipe_field(rid, "created_at", "bad")
+
+
+async def test_update_recipe_media_photo(db):
+    """update_recipe_media() must replace media with a new photo."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(cat_id, "Borsch", "", "", "")
+    await update_recipe_media(rid, "photo", "file_new")
+    recipe = await get_recipe(rid)
+    assert recipe["media_type"] == "photo"
+    assert recipe["media_id"] == "file_new"
+
+
+async def test_update_recipe_media_video(db):
+    """update_recipe_media() must replace media with a new video."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(cat_id, "Borsch", "", "", "")
+    await update_recipe_media(rid, "video", "vid_new")
+    recipe = await get_recipe(rid)
+    assert recipe["media_type"] == "video"
+    assert recipe["media_id"] == "vid_new"
+
+
+async def test_update_recipe_media_clear(db):
+    """update_recipe_media() with None values must remove the media attachment."""
+    cat_id = await add_category("Soups")
+    rid = await add_recipe(cat_id, "Borsch", "", "", "", media_type="photo", media_id="f1")
+    await update_recipe_media(rid, None, None)
+    recipe = await get_recipe(rid)
+    assert recipe["media_type"] is None
+    assert recipe["media_id"] is None

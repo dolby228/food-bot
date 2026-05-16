@@ -115,6 +115,39 @@ async def delete_recipe(recipe_id: int) -> None:
         await db.commit()
 
 
+_EDITABLE_FIELDS = frozenset({"name", "description", "ingredients", "steps", "category_id"})
+
+
+async def update_recipe_field(recipe_id: int, field: str, value: str) -> None:
+    """Update a single text field of a recipe.
+
+    Only fields in _EDITABLE_FIELDS are allowed to prevent SQL injection via
+    the column name, which cannot be parameterised with SQLite's ? syntax.
+    """
+    if field not in _EDITABLE_FIELDS:
+        raise ValueError(f"Field '{field}' is not editable")
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            f"UPDATE recipes SET {field} = ? WHERE id = ?",  # noqa: S608
+            (value, recipe_id),
+        )
+        await db.commit()
+
+
+async def update_recipe_media(
+    recipe_id: int,
+    media_type: str | None,
+    media_id: str | None,
+) -> None:
+    """Replace the media attachment of a recipe (or clear it when both are None)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE recipes SET media_type = ?, media_id = ? WHERE id = ?",
+            (media_type, media_id, recipe_id),
+        )
+        await db.commit()
+
+
 async def search_recipes(query: str) -> list[dict]:
     """Search recipes whose name or ingredients contain the query string.
 
