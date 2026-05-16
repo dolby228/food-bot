@@ -1,26 +1,56 @@
+"""Admin-only handlers for creating and deleting categories and recipes.
+
+All handlers check _is_admin() before performing any write operation.
+FSM (Finite State Machine) is used for the multi-step add-recipe wizard.
+The delete flow uses only inline callbacks — no FSM state is required.
+"""
+
 from aiogram import Router, F
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import CallbackQuery, Message
 
 from bot.keyboards.menus import (
-    admin_menu, cancel_keyboard, categories_keyboard,
-    delete_type_keyboard, delete_categories_keyboard,
-    delete_recipe_cats_keyboard, delete_recipes_keyboard, confirm_keyboard,
+    admin_menu,
+    cancel_keyboard,
+    categories_keyboard,
+    confirm_keyboard,
+    delete_categories_keyboard,
+    delete_recipe_cats_keyboard,
+    delete_recipes_keyboard,
+    delete_type_keyboard,
 )
 from bot.models.database import (
-    add_category, add_recipe, delete_recipe, delete_category,
-    get_categories, get_recipes, get_recipe,
+    add_category,
+    add_recipe,
+    delete_category,
+    delete_recipe,
+    get_categories,
+    get_recipe,
+    get_recipes,
 )
 from config import ADMIN_IDS
 
 router = Router()
 
+# Module-level set used to deduplicate Telegram album messages.
+# When a user sends multiple photos at once each arrives as a separate
+# message sharing the same media_group_id — we only process the first one.
 _seen_media_groups: set[str] = set()
 
 
+def _is_admin(user_id: int) -> bool:
+    """Return True if the user is listed in ADMIN_IDS."""
+    return user_id in ADMIN_IDS
+
+
 def _is_duplicate_album(message: Message) -> bool:
+    """Return True if this message belongs to an already-processed media group.
+
+    Adds the media_group_id to the seen-set on the first encounter so that
+    subsequent messages from the same album are ignored.
+    """
     if not message.media_group_id:
         return False
     if message.media_group_id in _seen_media_groups:
@@ -29,15 +59,17 @@ def _is_duplicate_album(message: Message) -> bool:
     return False
 
 
-def _is_admin(user_id: int) -> bool:
-    return user_id in ADMIN_IDS
-
+# ── FSM state groups ──────────────────────────────────────────────────────────
 
 class AddCategory(StatesGroup):
+    """States for the single-step add-category flow."""
+
     waiting_name = State()
 
 
 class AddRecipe(StatesGroup):
+    """States for the multi-step add-recipe wizard."""
+
     waiting_category = State()
     waiting_name = State()
     waiting_description = State()
@@ -50,6 +82,7 @@ class AddRecipe(StatesGroup):
 
 @router.message(F.text == "➕ Add Category")
 async def start_add_category(message: Message, state: FSMContext) -> None:
+    """Begin the add-category flow by asking for a category name."""
     if not _is_admin(message.from_user.id):
         return
     await state.set_state(AddCategory.waiting_name)
@@ -58,19 +91,23 @@ async def start_add_category(message: Message, state: FSMContext) -> None:
 
 @router.message(AddCategory.waiting_name)
 async def save_category(message: Message, state: FSMContext) -> None:
+    """Save the new category name or cancel the flow."""
     if message.text == "❌ Cancel":
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
         return
     await add_category(message.text.strip())
     await state.clear()
-    await message.answer(f"✅ Category «{message.text.strip()}» added!", reply_markup=admin_menu())
+    await message.answer(
+        f"✅ Category «{message.text.strip()}» added!", reply_markup=admin_menu()
+    )
 
 
 # ── Add Recipe ────────────────────────────────────────────────────────────────
 
 @router.message(F.text == "➕ Add Recipe")
 async def start_add_recipe(message: Message, state: FSMContext) -> None:
+    """Begin the add-recipe wizard by asking the admin to choose a category."""
     if not _is_admin(message.from_user.id):
         return
     categories = await get_categories()
@@ -87,6 +124,7 @@ async def start_add_recipe(message: Message, state: FSMContext) -> None:
 
 @router.callback_query(StateFilter(AddRecipe.waiting_category), F.data.startswith("cat:"))
 async def recipe_category_chosen(callback: CallbackQuery, state: FSMContext) -> None:
+    """Store the chosen category and advance to the name step."""
     category_id = int(callback.data.split(":")[1])
     await state.update_data(category_id=category_id)
     await state.set_state(AddRecipe.waiting_name)
@@ -95,6 +133,7 @@ async def recipe_category_chosen(callback: CallbackQuery, state: FSMContext) -> 
 
 @router.message(AddRecipe.waiting_name)
 async def recipe_name(message: Message, state: FSMContext) -> None:
+    """Store the recipe name and advance to the description step."""
     if message.text == "❌ Cancel":
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
@@ -106,6 +145,7 @@ async def recipe_name(message: Message, state: FSMContext) -> None:
 
 @router.message(AddRecipe.waiting_description)
 async def recipe_description(message: Message, state: FSMContext) -> None:
+    """Store the description and advance to the ingredients step."""
     if message.text == "❌ Cancel":
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
@@ -117,6 +157,7 @@ async def recipe_description(message: Message, state: FSMContext) -> None:
 
 @router.message(AddRecipe.waiting_ingredients)
 async def recipe_ingredients(message: Message, state: FSMContext) -> None:
+    """Store ingredients and advance to the steps step."""
     if message.text == "❌ Cancel":
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
@@ -131,6 +172,11 @@ async def recipe_ingredients(message: Message, state: FSMContext) -> None:
 
 @router.message(AddRecipe.waiting_steps)
 async def recipe_steps(message: Message, state: FSMContext) -> None:
+    """Accept steps text, a photo/video (saves recipe immediately), or 'skip'.
+
+    Sending a photo or video here finalises the recipe without a separate
+    media step, which is the common case for short visual recipes.
+    """
     if message.text == "❌ Cancel":
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
@@ -141,12 +187,19 @@ async def recipe_steps(message: Message, state: FSMContext) -> None:
             return
         data = await state.get_data()
         recipe_id = await add_recipe(
-            category_id=data["category_id"], name=data["name"],
-            description=data["description"], ingredients=data["ingredients"],
-            steps="", media_type="photo", media_id=message.photo[-1].file_id,
+            category_id=data["category_id"],
+            name=data["name"],
+            description=data["description"],
+            ingredients=data["ingredients"],
+            steps="",
+            media_type="photo",
+            media_id=message.photo[-1].file_id,
         )
         await state.clear()
-        await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
+        await message.answer(
+            f"✅ Recipe «{data['name']}» saved (id={recipe_id})!",
+            reply_markup=admin_menu(),
+        )
         return
 
     if message.video:
@@ -154,12 +207,19 @@ async def recipe_steps(message: Message, state: FSMContext) -> None:
             return
         data = await state.get_data()
         recipe_id = await add_recipe(
-            category_id=data["category_id"], name=data["name"],
-            description=data["description"], ingredients=data["ingredients"],
-            steps="", media_type="video", media_id=message.video.file_id,
+            category_id=data["category_id"],
+            name=data["name"],
+            description=data["description"],
+            ingredients=data["ingredients"],
+            steps="",
+            media_type="video",
+            media_id=message.video.file_id,
         )
         await state.clear()
-        await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
+        await message.answer(
+            f"✅ Recipe «{data['name']}» saved (id={recipe_id})!",
+            reply_markup=admin_menu(),
+        )
         return
 
     if message.text and message.text.lower() == "skip":
@@ -176,6 +236,7 @@ async def recipe_steps(message: Message, state: FSMContext) -> None:
 
 @router.message(AddRecipe.waiting_media)
 async def recipe_media(message: Message, state: FSMContext) -> None:
+    """Accept a photo, video, or 'skip', then persist the completed recipe."""
     if message.text == "❌ Cancel":
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
@@ -198,7 +259,9 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
     elif message.text and message.text.lower() == "skip":
         pass
     else:
-        await message.answer("Please send a photo, a video, or type *skip*.", parse_mode="Markdown")
+        await message.answer(
+            "Please send a photo, a video, or type *skip*.", parse_mode="Markdown"
+        )
         return
 
     recipe_id = await add_recipe(
@@ -211,20 +274,27 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
         media_id=media_id,
     )
     await state.clear()
-    await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
+    await message.answer(
+        f"✅ Recipe «{data['name']}» saved (id={recipe_id})!",
+        reply_markup=admin_menu(),
+    )
 
 
-# ── Delete ────────────────────────────────────────────────────────────────────
+# ── Delete flow ───────────────────────────────────────────────────────────────
 
 @router.message(F.text == "🗑 Delete")
 async def start_delete(message: Message) -> None:
+    """Show the delete type selector (Category / Recipe)."""
     if not _is_admin(message.from_user.id):
         return
-    await message.answer("What do you want to delete?", reply_markup=delete_type_keyboard())
+    await message.answer(
+        "What do you want to delete?", reply_markup=delete_type_keyboard()
+    )
 
 
 @router.callback_query(F.data == "del:cat_list")
 async def del_cat_list(callback: CallbackQuery) -> None:
+    """List all categories so the admin can pick one to delete."""
     if not _is_admin(callback.from_user.id):
         await callback.answer("Not allowed.", show_alert=True)
         return
@@ -232,11 +302,15 @@ async def del_cat_list(callback: CallbackQuery) -> None:
     if not categories:
         await callback.answer("No categories to delete.", show_alert=True)
         return
-    await callback.message.edit_text("Choose a category to delete:", reply_markup=delete_categories_keyboard(categories))
+    await callback.message.edit_text(
+        "Choose a category to delete:",
+        reply_markup=delete_categories_keyboard(categories),
+    )
 
 
 @router.callback_query(F.data.startswith("del:cat_confirm:"))
 async def del_cat_confirm(callback: CallbackQuery) -> None:
+    """Show a Yes / Go back confirmation before deleting the chosen category."""
     cat_id = int(callback.data.split(":")[2])
     categories = await get_categories()
     cat = next((c for c in categories if c["id"] == cat_id), None)
@@ -249,6 +323,7 @@ async def del_cat_confirm(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("del:cat_yes:"))
 async def del_cat_yes(callback: CallbackQuery) -> None:
+    """Delete the confirmed category and show a success message."""
     if not _is_admin(callback.from_user.id):
         await callback.answer("Not allowed.", show_alert=True)
         return
@@ -259,6 +334,7 @@ async def del_cat_yes(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "del:recipe_cats")
 async def del_recipe_cats(callback: CallbackQuery) -> None:
+    """List categories so the admin can drill into one to pick a recipe."""
     if not _is_admin(callback.from_user.id):
         await callback.answer("Not allowed.", show_alert=True)
         return
@@ -266,21 +342,29 @@ async def del_recipe_cats(callback: CallbackQuery) -> None:
     if not categories:
         await callback.answer("No categories.", show_alert=True)
         return
-    await callback.message.edit_text("Choose a category:", reply_markup=delete_recipe_cats_keyboard(categories))
+    await callback.message.edit_text(
+        "Choose a category:",
+        reply_markup=delete_recipe_cats_keyboard(categories),
+    )
 
 
 @router.callback_query(F.data.startswith("del:recipe_list:"))
 async def del_recipe_list(callback: CallbackQuery) -> None:
+    """List recipes inside the chosen category for deletion."""
     cat_id = int(callback.data.split(":")[2])
     recipes = await get_recipes(cat_id)
     if not recipes:
         await callback.answer("No recipes in this category.", show_alert=True)
         return
-    await callback.message.edit_text("Choose a recipe to delete:", reply_markup=delete_recipes_keyboard(recipes))
+    await callback.message.edit_text(
+        "Choose a recipe to delete:",
+        reply_markup=delete_recipes_keyboard(recipes),
+    )
 
 
 @router.callback_query(F.data.startswith("del:recipe_confirm:"))
 async def del_recipe_confirm(callback: CallbackQuery) -> None:
+    """Show a Yes / Go back confirmation before deleting the chosen recipe."""
     recipe_id = int(callback.data.split(":")[2])
     recipe = await get_recipe(recipe_id)
     name = recipe["name"] if recipe else f"#{recipe_id}"
@@ -292,6 +376,7 @@ async def del_recipe_confirm(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("del:recipe_yes:"))
 async def del_recipe_yes(callback: CallbackQuery) -> None:
+    """Delete the confirmed recipe and show a success message."""
     if not _is_admin(callback.from_user.id):
         await callback.answer("Not allowed.", show_alert=True)
         return
@@ -302,22 +387,31 @@ async def del_recipe_yes(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "del:cancel")
 async def del_cancel(callback: CallbackQuery) -> None:
+    """Cancel the delete flow and dismiss the inline keyboard."""
     await callback.message.edit_text("Cancelled.")
 
 
-# inline delete button on recipe detail view
 @router.callback_query(F.data.startswith("del_recipe:"))
 async def del_recipe_from_detail(callback: CallbackQuery) -> None:
+    """Show delete confirmation triggered from the 🗑 button on a recipe card.
+
+    Handles both plain-text messages and photo/video captions so the
+    confirmation text replaces whichever format the recipe card used.
+    """
     if not _is_admin(callback.from_user.id):
         await callback.answer("Not allowed.", show_alert=True)
         return
     recipe_id = int(callback.data.split(":")[1])
     recipe = await get_recipe(recipe_id)
     name = recipe["name"] if recipe else f"#{recipe_id}"
-    await callback.message.edit_caption(
-        caption=f"Delete recipe «{name}»?",
-        reply_markup=confirm_keyboard(f"del:recipe_yes:{recipe_id}", "del:cancel"),
-    ) if callback.message.caption else await callback.message.edit_text(
-        f"Delete recipe «{name}»?",
-        reply_markup=confirm_keyboard(f"del:recipe_yes:{recipe_id}", "del:cancel"),
-    )
+    kb = confirm_keyboard(f"del:recipe_yes:{recipe_id}", "del:cancel")
+    if callback.message.caption:
+        await callback.message.edit_caption(
+            caption=f"Delete recipe «{name}»?",
+            reply_markup=kb,
+        )
+    else:
+        await callback.message.edit_text(
+            f"Delete recipe «{name}»?",
+            reply_markup=kb,
+        )

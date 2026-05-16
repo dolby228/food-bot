@@ -1,25 +1,46 @@
+"""Unit tests for all keyboard builder functions in bot/keyboards/menus.py.
+
+Tests verify the type of the returned markup and that the expected
+callback_data / button text values are present. No aiogram dispatcher or
+database is needed — keyboards are pure synchronous Python.
+"""
+
 from aiogram.types import InlineKeyboardMarkup, ReplyKeyboardMarkup
+
 from bot.keyboards.menus import (
-    main_menu, admin_menu, categories_keyboard,
-    recipes_keyboard, recipe_detail_keyboard, cancel_keyboard,
+    admin_menu,
+    cancel_keyboard,
+    categories_keyboard,
+    confirm_keyboard,
+    delete_categories_keyboard,
+    delete_recipe_cats_keyboard,
+    delete_recipes_keyboard,
+    delete_type_keyboard,
+    main_menu,
+    recipe_detail_keyboard,
+    recipes_keyboard,
 )
 
 
 def _inline_buttons(kb: InlineKeyboardMarkup) -> list:
+    """Flatten all inline buttons from a keyboard into a single list."""
     return [btn for row in kb.inline_keyboard for btn in row]
 
 
 def _reply_texts(kb: ReplyKeyboardMarkup) -> list[str]:
+    """Collect all button texts from a reply keyboard into a single list."""
     return [btn.text for row in kb.keyboard for btn in row]
 
 
 # ── Reply keyboards ───────────────────────────────────────────────────────────
 
 def test_main_menu_type():
+    """main_menu() must return a ReplyKeyboardMarkup."""
     assert isinstance(main_menu(), ReplyKeyboardMarkup)
 
 
 def test_main_menu_buttons():
+    """main_menu() must include the three standard user buttons."""
     texts = _reply_texts(main_menu())
     assert "🍽 Menu" in texts
     assert "🔍 Search" in texts
@@ -27,16 +48,19 @@ def test_main_menu_buttons():
 
 
 def test_main_menu_no_admin_buttons():
+    """main_menu() must not expose admin-only buttons to regular users."""
     texts = _reply_texts(main_menu())
     assert "➕ Add Category" not in texts
     assert "➕ Add Recipe" not in texts
 
 
 def test_admin_menu_type():
+    """admin_menu() must return a ReplyKeyboardMarkup."""
     assert isinstance(admin_menu(), ReplyKeyboardMarkup)
 
 
 def test_admin_menu_has_extra_buttons():
+    """admin_menu() must include the admin-only write-operation buttons."""
     texts = _reply_texts(admin_menu())
     assert "➕ Add Category" in texts
     assert "➕ Add Recipe" in texts
@@ -44,21 +68,24 @@ def test_admin_menu_has_extra_buttons():
 
 
 def test_cancel_keyboard_type():
+    """cancel_keyboard() must return a ReplyKeyboardMarkup."""
     assert isinstance(cancel_keyboard(), ReplyKeyboardMarkup)
 
 
 def test_cancel_keyboard_button():
+    """cancel_keyboard() must contain the ❌ Cancel button."""
     assert "❌ Cancel" in _reply_texts(cancel_keyboard())
 
 
-# ── Inline keyboards ──────────────────────────────────────────────────────────
+# ── Browse inline keyboards ───────────────────────────────────────────────────
 
 def test_categories_keyboard_type():
-    kb = categories_keyboard([{"id": 1, "name": "Soups"}])
-    assert isinstance(kb, InlineKeyboardMarkup)
+    """categories_keyboard() must return an InlineKeyboardMarkup."""
+    assert isinstance(categories_keyboard([{"id": 1, "name": "Soups"}]), InlineKeyboardMarkup)
 
 
 def test_categories_keyboard_callback_data():
+    """Each category must have a cat:<id> button."""
     cats = [{"id": 1, "name": "Soups"}, {"id": 2, "name": "Desserts"}]
     cb_data = [b.callback_data for b in _inline_buttons(categories_keyboard(cats))]
     assert "cat:1" in cb_data
@@ -66,28 +93,34 @@ def test_categories_keyboard_callback_data():
 
 
 def test_categories_keyboard_no_back_by_default():
+    """The back button must not appear when with_back=False (default)."""
     kb = categories_keyboard([{"id": 1, "name": "Soups"}])
     cb_data = [b.callback_data for b in _inline_buttons(kb)]
     assert "back:main" not in cb_data
 
 
 def test_categories_keyboard_with_back():
+    """The back button must appear when with_back=True."""
     kb = categories_keyboard([{"id": 1, "name": "Soups"}], with_back=True)
     cb_data = [b.callback_data for b in _inline_buttons(kb)]
     assert "back:main" in cb_data
 
 
 def test_categories_keyboard_empty():
-    kb = categories_keyboard([])
-    assert _inline_buttons(kb) == []
+    """An empty category list must produce a keyboard with no buttons."""
+    assert _inline_buttons(categories_keyboard([])) == []
 
 
 def test_recipes_keyboard_type():
-    kb = recipes_keyboard([{"id": 10, "name": "Borsch"}], category_id=1)
-    assert isinstance(kb, InlineKeyboardMarkup)
+    """recipes_keyboard() must return an InlineKeyboardMarkup."""
+    assert isinstance(
+        recipes_keyboard([{"id": 10, "name": "Borsch"}], category_id=1),
+        InlineKeyboardMarkup,
+    )
 
 
 def test_recipes_keyboard_has_recipe_buttons():
+    """Each recipe must have a recipe:<id> button."""
     recipes = [{"id": 10, "name": "Borsch"}, {"id": 11, "name": "Soup"}]
     cb_data = [b.callback_data for b in _inline_buttons(recipes_keyboard(recipes, 1))]
     assert "recipe:10" in cb_data
@@ -95,24 +128,72 @@ def test_recipes_keyboard_has_recipe_buttons():
 
 
 def test_recipes_keyboard_has_back_button():
+    """recipes_keyboard() must always include a back:categories button."""
     kb = recipes_keyboard([{"id": 1, "name": "Borsch"}], category_id=1)
     cb_data = [b.callback_data for b in _inline_buttons(kb)]
     assert "back:categories" in cb_data
 
 
 def test_recipe_detail_keyboard_back_button():
+    """recipe_detail_keyboard() must include a cat:<category_id> back button."""
     kb = recipe_detail_keyboard(recipe_id=5, category_id=2)
     cb_data = [b.callback_data for b in _inline_buttons(kb)]
     assert "cat:2" in cb_data
 
 
 def test_recipe_detail_keyboard_no_delete_for_user():
+    """Regular users must not see the delete button on the recipe detail."""
     kb = recipe_detail_keyboard(recipe_id=5, category_id=2, is_admin=False)
     cb_data = [b.callback_data for b in _inline_buttons(kb)]
     assert "del_recipe:5" not in cb_data
 
 
 def test_recipe_detail_keyboard_delete_for_admin():
+    """Admins must see the del_recipe:<id> button on the recipe detail."""
     kb = recipe_detail_keyboard(recipe_id=5, category_id=2, is_admin=True)
     cb_data = [b.callback_data for b in _inline_buttons(kb)]
     assert "del_recipe:5" in cb_data
+
+
+# ── Delete flow inline keyboards ──────────────────────────────────────────────
+
+def test_delete_type_keyboard_buttons():
+    """delete_type_keyboard() must offer category, recipe, and cancel options."""
+    kb = delete_type_keyboard()
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert "del:cat_list" in cb_data
+    assert "del:recipe_cats" in cb_data
+    assert "del:cancel" in cb_data
+
+
+def test_delete_categories_keyboard_buttons():
+    """delete_categories_keyboard() must have a button for each category."""
+    cats = [{"id": 1, "name": "Soups"}, {"id": 2, "name": "Desserts"}]
+    cb_data = [b.callback_data for b in _inline_buttons(delete_categories_keyboard(cats))]
+    assert "del:cat_confirm:1" in cb_data
+    assert "del:cat_confirm:2" in cb_data
+    assert "del:cancel" in cb_data
+
+
+def test_delete_recipe_cats_keyboard_buttons():
+    """delete_recipe_cats_keyboard() must show categories with recipe_list callbacks."""
+    cats = [{"id": 3, "name": "Soups"}]
+    cb_data = [b.callback_data for b in _inline_buttons(delete_recipe_cats_keyboard(cats))]
+    assert "del:recipe_list:3" in cb_data
+
+
+def test_delete_recipes_keyboard_buttons():
+    """delete_recipes_keyboard() must have a button per recipe and a back button."""
+    recipes = [{"id": 10, "name": "Borsch"}]
+    kb = delete_recipes_keyboard(recipes)
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert "del:recipe_confirm:10" in cb_data
+    assert "del:recipe_cats" in cb_data
+
+
+def test_confirm_keyboard_buttons():
+    """confirm_keyboard() must have a yes button and a back button."""
+    kb = confirm_keyboard("del:cat_yes:1", "del:cat_list")
+    cb_data = [b.callback_data for b in _inline_buttons(kb)]
+    assert "del:cat_yes:1" in cb_data
+    assert "del:cat_list" in cb_data

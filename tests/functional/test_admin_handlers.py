@@ -1,13 +1,35 @@
-from unittest.mock import AsyncMock, MagicMock, patch, ANY
-import pytest
+"""Functional tests for admin handlers in bot/handlers/admin.py.
+
+Covers the FSM-based add-category / add-recipe wizards and the full
+inline-button delete flow introduced in the latest redesign.
+Database functions and ADMIN_IDS are mocked so no real DB is needed.
+"""
+
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
+
 import bot.handlers.admin as admin_module
 from bot.handlers.admin import (
-    start_add_category, save_category,
-    start_add_recipe, recipe_category_chosen,
-    recipe_name, recipe_description, recipe_ingredients, recipe_steps, recipe_media,
-    start_delete, delete_recipe_cb,
+    del_cancel,
+    del_cat_confirm,
+    del_cat_list,
+    del_cat_yes,
+    del_recipe_cats,
+    del_recipe_confirm,
+    del_recipe_from_detail,
+    del_recipe_list,
+    del_recipe_yes,
+    recipe_category_chosen,
+    recipe_description,
+    recipe_ingredients,
+    recipe_media,
+    recipe_name,
+    recipe_steps,
+    save_category,
+    start_add_category,
+    start_add_recipe,
+    start_delete,
 )
-from tests.helpers import make_message, make_callback, make_fsm
+from tests.helpers import make_callback, make_fsm, make_message
 
 ADMIN_ID = 1111
 REGULAR_ID = 9999
@@ -16,6 +38,7 @@ REGULAR_ID = 9999
 # ── Add Category ──────────────────────────────────────────────────────────────
 
 async def test_start_add_category_sets_state():
+    """Admin pressing ➕ Add Category must enter the waiting_name FSM state."""
     msg = make_message(user_id=ADMIN_ID)
     state = make_fsm()
     with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
@@ -25,6 +48,7 @@ async def test_start_add_category_sets_state():
 
 
 async def test_start_add_category_non_admin_ignored():
+    """Non-admins pressing ➕ Add Category must be silently ignored."""
     msg = make_message(user_id=REGULAR_ID)
     state = make_fsm()
     with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
@@ -34,6 +58,7 @@ async def test_start_add_category_non_admin_ignored():
 
 
 async def test_save_category_success():
+    """A valid name must be saved and a success message sent."""
     msg = make_message(text="Soups")
     state = make_fsm()
     with patch("bot.handlers.admin.add_category", new=AsyncMock(return_value=1)):
@@ -44,6 +69,7 @@ async def test_save_category_success():
 
 
 async def test_save_category_strips_whitespace():
+    """The category name must be stripped of surrounding whitespace before saving."""
     msg = make_message(text="  Soups  ")
     state = make_fsm()
     with patch("bot.handlers.admin.add_category", new=AsyncMock(return_value=1)) as mock_add:
@@ -52,17 +78,18 @@ async def test_save_category_strips_whitespace():
 
 
 async def test_save_category_cancel():
+    """Sending ❌ Cancel must clear FSM state without saving anything."""
     msg = make_message(text="❌ Cancel")
     state = make_fsm()
     await save_category(msg, state)
     state.clear.assert_called_once()
-    msg.answer.assert_called_once()
     assert "Cancelled" in msg.answer.call_args.args[0]
 
 
 # ── Add Recipe ────────────────────────────────────────────────────────────────
 
 async def test_start_add_recipe_admin_with_categories():
+    """Admin with existing categories must enter the waiting_category FSM state."""
     msg = make_message(user_id=ADMIN_ID)
     state = make_fsm()
     cats = [{"id": 1, "name": "Soups"}]
@@ -74,6 +101,7 @@ async def test_start_add_recipe_admin_with_categories():
 
 
 async def test_start_add_recipe_admin_no_categories():
+    """Admin must be told to create a category first when none exist."""
     msg = make_message(user_id=ADMIN_ID)
     state = make_fsm()
     with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
@@ -84,6 +112,7 @@ async def test_start_add_recipe_admin_no_categories():
 
 
 async def test_start_add_recipe_non_admin_ignored():
+    """Non-admins pressing ➕ Add Recipe must be silently ignored."""
     msg = make_message(user_id=REGULAR_ID)
     state = make_fsm()
     with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
@@ -93,6 +122,7 @@ async def test_start_add_recipe_non_admin_ignored():
 
 
 async def test_recipe_category_chosen_saves_id():
+    """Choosing a category must store category_id and advance to waiting_name."""
     cb = make_callback("cat:5")
     state = make_fsm()
     await recipe_category_chosen(cb, state)
@@ -102,6 +132,7 @@ async def test_recipe_category_chosen_saves_id():
 
 
 async def test_recipe_name_saves_and_advances():
+    """Entering a recipe name must store it and advance to waiting_description."""
     msg = make_message(text="Borsch")
     state = make_fsm()
     await recipe_name(msg, state)
@@ -110,6 +141,7 @@ async def test_recipe_name_saves_and_advances():
 
 
 async def test_recipe_name_cancel():
+    """❌ Cancel at the name step must clear FSM state."""
     msg = make_message(text="❌ Cancel")
     state = make_fsm()
     await recipe_name(msg, state)
@@ -118,6 +150,7 @@ async def test_recipe_name_cancel():
 
 
 async def test_recipe_description_saves_and_advances():
+    """Entering a description must store it and advance to waiting_ingredients."""
     msg = make_message(text="Tasty soup")
     state = make_fsm()
     await recipe_description(msg, state)
@@ -126,6 +159,7 @@ async def test_recipe_description_saves_and_advances():
 
 
 async def test_recipe_description_cancel():
+    """❌ Cancel at the description step must clear FSM state."""
     msg = make_message(text="❌ Cancel")
     state = make_fsm()
     await recipe_description(msg, state)
@@ -133,6 +167,7 @@ async def test_recipe_description_cancel():
 
 
 async def test_recipe_ingredients_saves_and_advances():
+    """Entering ingredients must store them and advance to waiting_steps."""
     msg = make_message(text="Beets\nCabbage")
     state = make_fsm()
     await recipe_ingredients(msg, state)
@@ -141,6 +176,7 @@ async def test_recipe_ingredients_saves_and_advances():
 
 
 async def test_recipe_steps_saves_and_advances():
+    """Entering steps text must store them and advance to waiting_media."""
     msg = make_message(text="1. Boil\n2. Serve")
     state = make_fsm()
     await recipe_steps(msg, state)
@@ -149,11 +185,14 @@ async def test_recipe_steps_saves_and_advances():
 
 
 async def test_recipe_media_skip_saves_without_media():
+    """Typing 'skip' at the media step must save the recipe with no media."""
     msg = make_message(text="skip")
     msg.photo = None
     msg.video = None
-    data = {"category_id": 1, "name": "Borsch",
-            "description": "Classic", "ingredients": "Beets", "steps": "Cook"}
+    data = {
+        "category_id": 1, "name": "Borsch",
+        "description": "Classic", "ingredients": "Beets", "steps": "Cook",
+    }
     state = make_fsm(data=data)
     with patch("bot.handlers.admin.add_recipe", new=AsyncMock(return_value=7)) as mock_add:
         await recipe_media(msg, state)
@@ -165,12 +204,15 @@ async def test_recipe_media_skip_saves_without_media():
 
 
 async def test_recipe_media_with_photo():
+    """Sending a photo at the media step must save the recipe with media_type='photo'."""
     photo = [MagicMock(file_id="photo_file_id")]
     msg = make_message(photo=photo)
     msg.text = None
     msg.video = None
-    data = {"category_id": 1, "name": "Borsch",
-            "description": "Classic", "ingredients": "Beets", "steps": "Cook"}
+    data = {
+        "category_id": 1, "name": "Borsch",
+        "description": "Classic", "ingredients": "Beets", "steps": "Cook",
+    }
     state = make_fsm(data=data)
     with patch("bot.handlers.admin.add_recipe", new=AsyncMock(return_value=8)) as mock_add:
         await recipe_media(msg, state)
@@ -179,12 +221,15 @@ async def test_recipe_media_with_photo():
 
 
 async def test_recipe_media_with_video():
+    """Sending a video at the media step must save the recipe with media_type='video'."""
     video = MagicMock(file_id="video_file_id")
     msg = make_message(video=video)
     msg.text = None
     msg.photo = None
-    data = {"category_id": 1, "name": "Borsch",
-            "description": "Classic", "ingredients": "Beets", "steps": "Cook"}
+    data = {
+        "category_id": 1, "name": "Borsch",
+        "description": "Classic", "ingredients": "Beets", "steps": "Cook",
+    }
     state = make_fsm(data=data)
     with patch("bot.handlers.admin.add_recipe", new=AsyncMock(return_value=9)) as mock_add:
         await recipe_media(msg, state)
@@ -193,6 +238,7 @@ async def test_recipe_media_with_video():
 
 
 async def test_recipe_media_invalid_input_does_not_save():
+    """An unrecognised message at the media step must not call add_recipe."""
     msg = make_message(text="not valid")
     msg.photo = None
     msg.video = None
@@ -204,6 +250,7 @@ async def test_recipe_media_invalid_input_does_not_save():
 
 
 async def test_recipe_media_cancel():
+    """❌ Cancel at the media step must clear FSM state without saving."""
     msg = make_message(text="❌ Cancel")
     state = make_fsm()
     await recipe_media(msg, state)
@@ -211,55 +258,180 @@ async def test_recipe_media_cancel():
     assert "Cancelled" in msg.answer.call_args.args[0]
 
 
-# ── Delete ────────────────────────────────────────────────────────────────────
+# ── Delete flow ───────────────────────────────────────────────────────────────
 
-async def test_start_delete_admin_with_categories():
-    msg = make_message(user_id=ADMIN_ID)
-    cats = [{"id": 1, "name": "Soups"}]
-    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
-        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=cats)):
-            await start_delete(msg)
-    msg.answer.assert_called_once()
-
-
-async def test_start_delete_admin_no_categories():
+async def test_start_delete_shows_type_keyboard():
+    """Admin pressing 🗑 Delete must be shown the type selector keyboard."""
     msg = make_message(user_id=ADMIN_ID)
     with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
-        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=[])):
-            await start_delete(msg)
-    msg.answer.assert_called_once_with("Nothing to delete.")
+        await start_delete(msg)
+    msg.answer.assert_called_once_with("What do you want to delete?", reply_markup=ANY)
 
 
 async def test_start_delete_non_admin_ignored():
+    """Non-admins pressing 🗑 Delete must be silently ignored."""
     msg = make_message(user_id=REGULAR_ID)
     with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
-        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=[])):
-            await start_delete(msg)
+        await start_delete(msg)
     msg.answer.assert_not_called()
 
 
-async def test_delete_recipe_cb_admin():
-    cb = make_callback("del_recipe:7", user_id=ADMIN_ID)
+async def test_del_cat_list_shows_categories():
+    """del:cat_list callback must display the category list for deletion."""
+    cb = make_callback("del:cat_list", user_id=ADMIN_ID)
+    cats = [{"id": 1, "name": "Soups"}]
     with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
-        with patch("bot.handlers.admin.delete_recipe", new=AsyncMock()):
-            await delete_recipe_cb(cb)
-    cb.answer.assert_called_once_with("Recipe deleted.", show_alert=True)
-    cb.message.delete.assert_called_once()
+        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=cats)):
+            await del_cat_list(cb)
+    cb.message.edit_text.assert_called_once()
 
 
-async def test_delete_recipe_cb_non_admin():
+async def test_del_cat_list_empty():
+    """del:cat_list with no categories must show an alert."""
+    cb = make_callback("del:cat_list", user_id=ADMIN_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=[])):
+            await del_cat_list(cb)
+    cb.answer.assert_called_once_with("No categories to delete.", show_alert=True)
+
+
+async def test_del_cat_list_non_admin():
+    """del:cat_list from a non-admin must show a 'Not allowed' alert."""
+    cb = make_callback("del:cat_list", user_id=REGULAR_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        await del_cat_list(cb)
+    cb.answer.assert_called_once_with("Not allowed.", show_alert=True)
+
+
+async def test_del_cat_confirm_shows_name():
+    """del:cat_confirm:<id> must show the category name in the confirmation text."""
+    cb = make_callback("del:cat_confirm:1")
+    cats = [{"id": 1, "name": "Soups"}]
+    with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=cats)):
+        await del_cat_confirm(cb)
+    cb.message.edit_text.assert_called_once()
+    assert "Soups" in cb.message.edit_text.call_args.args[0]
+
+
+async def test_del_cat_yes_deletes_and_confirms():
+    """del:cat_yes:<id> must call delete_category with the correct ID."""
+    cb = make_callback("del:cat_yes:3", user_id=ADMIN_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.delete_category", new=AsyncMock()) as mock_del:
+            await del_cat_yes(cb)
+    mock_del.assert_called_once_with(3)
+    cb.message.edit_text.assert_called_once_with("✅ Category deleted.")
+
+
+async def test_del_cat_yes_non_admin():
+    """del:cat_yes from a non-admin must not delete anything."""
+    cb = make_callback("del:cat_yes:3", user_id=REGULAR_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.delete_category", new=AsyncMock()) as mock_del:
+            await del_cat_yes(cb)
+    mock_del.assert_not_called()
+    cb.answer.assert_called_once_with("Not allowed.", show_alert=True)
+
+
+async def test_del_recipe_cats_shows_categories():
+    """del:recipe_cats must list categories for drill-down recipe selection."""
+    cb = make_callback("del:recipe_cats", user_id=ADMIN_ID)
+    cats = [{"id": 1, "name": "Soups"}]
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=cats)):
+            await del_recipe_cats(cb)
+    cb.message.edit_text.assert_called_once()
+
+
+async def test_del_recipe_cats_empty():
+    """del:recipe_cats with no categories must show an alert."""
+    cb = make_callback("del:recipe_cats", user_id=ADMIN_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_categories", new=AsyncMock(return_value=[])):
+            await del_recipe_cats(cb)
+    cb.answer.assert_called_once_with("No categories.", show_alert=True)
+
+
+async def test_del_recipe_list_shows_recipes():
+    """del:recipe_list:<id> must display the recipes inside the category."""
+    cb = make_callback("del:recipe_list:1")
+    recipes = [{"id": 10, "name": "Borsch"}]
+    with patch("bot.handlers.admin.get_recipes", new=AsyncMock(return_value=recipes)):
+        await del_recipe_list(cb)
+    cb.message.edit_text.assert_called_once()
+
+
+async def test_del_recipe_list_empty():
+    """del:recipe_list for an empty category must show an alert."""
+    cb = make_callback("del:recipe_list:1")
+    with patch("bot.handlers.admin.get_recipes", new=AsyncMock(return_value=[])):
+        await del_recipe_list(cb)
+    cb.answer.assert_called_once_with("No recipes in this category.", show_alert=True)
+
+
+async def test_del_recipe_confirm_shows_name():
+    """del:recipe_confirm:<id> must show the recipe name in the confirmation text."""
+    cb = make_callback("del:recipe_confirm:5")
+    recipe = {"id": 5, "name": "Borsch", "category_id": 1}
+    with patch("bot.handlers.admin.get_recipe", new=AsyncMock(return_value=recipe)):
+        await del_recipe_confirm(cb)
+    cb.message.edit_text.assert_called_once()
+    assert "Borsch" in cb.message.edit_text.call_args.args[0]
+
+
+async def test_del_recipe_yes_deletes():
+    """del:recipe_yes:<id> must call delete_recipe with the correct ID."""
+    cb = make_callback("del:recipe_yes:5", user_id=ADMIN_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.delete_recipe", new=AsyncMock()) as mock_del:
+            await del_recipe_yes(cb)
+    mock_del.assert_called_once_with(5)
+    cb.message.edit_text.assert_called_once_with("✅ Recipe deleted.")
+
+
+async def test_del_recipe_yes_non_admin():
+    """del:recipe_yes from a non-admin must not delete anything."""
+    cb = make_callback("del:recipe_yes:5", user_id=REGULAR_ID)
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.delete_recipe", new=AsyncMock()) as mock_del:
+            await del_recipe_yes(cb)
+    mock_del.assert_not_called()
+
+
+async def test_del_cancel_edits_message():
+    """del:cancel must replace the inline keyboard message with 'Cancelled'."""
+    cb = make_callback("del:cancel")
+    await del_cancel(cb)
+    cb.message.edit_text.assert_called_once_with("Cancelled.")
+
+
+async def test_del_recipe_from_detail_admin_text_message():
+    """🗑 Delete on a text recipe card must show a confirmation via edit_text."""
+    cb = make_callback("del_recipe:7", user_id=ADMIN_ID)
+    cb.message.caption = None
+    recipe = {"id": 7, "name": "Borsch", "category_id": 1}
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_recipe", new=AsyncMock(return_value=recipe)):
+            await del_recipe_from_detail(cb)
+    cb.message.edit_text.assert_called_once()
+    assert "Borsch" in cb.message.edit_text.call_args.args[0]
+
+
+async def test_del_recipe_from_detail_admin_caption_message():
+    """🗑 Delete on a photo/video recipe card must use edit_caption instead."""
+    cb = make_callback("del_recipe:7", user_id=ADMIN_ID)
+    cb.message.caption = "some caption"
+    recipe = {"id": 7, "name": "Borsch", "category_id": 1}
+    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
+        with patch("bot.handlers.admin.get_recipe", new=AsyncMock(return_value=recipe)):
+            await del_recipe_from_detail(cb)
+    cb.message.edit_caption.assert_called_once()
+    assert "Borsch" in cb.message.edit_caption.call_args.kwargs["caption"]
+
+
+async def test_del_recipe_from_detail_non_admin():
+    """🗑 Delete from a non-admin must show a 'Not allowed' alert."""
     cb = make_callback("del_recipe:7", user_id=REGULAR_ID)
     with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
-        with patch("bot.handlers.admin.delete_recipe", new=AsyncMock()) as mock_del:
-            await delete_recipe_cb(cb)
+        await del_recipe_from_detail(cb)
     cb.answer.assert_called_once_with("Not allowed.", show_alert=True)
-    mock_del.assert_not_called()
-    cb.message.delete.assert_not_called()
-
-
-async def test_delete_recipe_cb_parses_id():
-    cb = make_callback("del_recipe:42", user_id=ADMIN_ID)
-    with patch.object(admin_module, "ADMIN_IDS", [ADMIN_ID]):
-        with patch("bot.handlers.admin.delete_recipe", new=AsyncMock()) as mock_del:
-            await delete_recipe_cb(cb)
-    mock_del.assert_called_once_with(42)

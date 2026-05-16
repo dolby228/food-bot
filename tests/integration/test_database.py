@@ -1,23 +1,42 @@
+"""Integration tests for bot/models/database.py.
+
+Each test runs against a real but isolated SQLite file created in a temporary
+directory by the db fixture in conftest.py. No mocking of database calls is
+used here — the goal is to verify the actual SQL behaviour.
+"""
+
 import pytest
+
 from bot.models.database import (
-    get_categories, add_category, delete_category,
-    get_recipes, get_recipe, add_recipe, delete_recipe, search_recipes,
+    add_category,
+    add_recipe,
+    delete_category,
+    delete_recipe,
+    get_categories,
+    get_recipe,
+    get_recipes,
+    search_recipes,
 )
 
 
+# ── Schema ────────────────────────────────────────────────────────────────────
+
 async def test_empty_db_on_start(db):
+    """A freshly initialised database must have no categories."""
     assert await get_categories() == []
 
 
 # ── Categories ────────────────────────────────────────────────────────────────
 
 async def test_add_category_returns_id(db):
+    """add_category() must return a positive integer primary key."""
     cat_id = await add_category("Soups")
     assert isinstance(cat_id, int)
     assert cat_id > 0
 
 
 async def test_add_and_get_category(db):
+    """A category added with add_category() must appear in get_categories()."""
     cat_id = await add_category("Soups")
     cats = await get_categories()
     assert len(cats) == 1
@@ -26,6 +45,7 @@ async def test_add_and_get_category(db):
 
 
 async def test_categories_ordered_alphabetically(db):
+    """get_categories() must return categories sorted by name."""
     await add_category("Soups")
     await add_category("Appetizers")
     await add_category("Desserts")
@@ -34,24 +54,28 @@ async def test_categories_ordered_alphabetically(db):
 
 
 async def test_add_duplicate_category_raises(db):
+    """Inserting a category with a duplicate name must raise an exception."""
     await add_category("Soups")
     with pytest.raises(Exception):
         await add_category("Soups")
 
 
 async def test_delete_category(db):
+    """Deleting a category must remove it from get_categories()."""
     cat_id = await add_category("Soups")
     await delete_category(cat_id)
     assert await get_categories() == []
 
 
 async def test_delete_nonexistent_category_is_safe(db):
+    """Deleting a non-existent category ID must not raise."""
     await delete_category(9999)
 
 
 # ── Recipes ───────────────────────────────────────────────────────────────────
 
 async def test_add_recipe_returns_id(db):
+    """add_recipe() must return a positive integer primary key."""
     cat_id = await add_category("Soups")
     recipe_id = await add_recipe(cat_id, "Borsch", "Classic", "Beets", "Cook")
     assert isinstance(recipe_id, int)
@@ -59,8 +83,11 @@ async def test_add_recipe_returns_id(db):
 
 
 async def test_add_and_get_recipe(db):
+    """A recipe added with add_recipe() must be retrievable via get_recipe()."""
     cat_id = await add_category("Soups")
-    recipe_id = await add_recipe(cat_id, "Borsch", "Classic Ukrainian", "Beets, cabbage", "1. Cook 2. Serve")
+    recipe_id = await add_recipe(
+        cat_id, "Borsch", "Classic Ukrainian", "Beets, cabbage", "1. Cook 2. Serve"
+    )
     recipe = await get_recipe(recipe_id)
     assert recipe["name"] == "Borsch"
     assert recipe["category_id"] == cat_id
@@ -72,28 +99,36 @@ async def test_add_and_get_recipe(db):
 
 
 async def test_add_recipe_with_photo(db):
+    """A recipe with media_type='photo' must persist its file_id."""
     cat_id = await add_category("Soups")
-    rid = await add_recipe(cat_id, "Borsch", "Classic", "Beets", "Cook",
-                           media_type="photo", media_id="file_abc123")
+    rid = await add_recipe(
+        cat_id, "Borsch", "Classic", "Beets", "Cook",
+        media_type="photo", media_id="file_abc123",
+    )
     recipe = await get_recipe(rid)
     assert recipe["media_type"] == "photo"
     assert recipe["media_id"] == "file_abc123"
 
 
 async def test_add_recipe_with_video(db):
+    """A recipe with media_type='video' must persist its file_id."""
     cat_id = await add_category("Soups")
-    rid = await add_recipe(cat_id, "Borsch", "Classic", "Beets", "Cook",
-                           media_type="video", media_id="vid_xyz")
+    rid = await add_recipe(
+        cat_id, "Borsch", "Classic", "Beets", "Cook",
+        media_type="video", media_id="vid_xyz",
+    )
     recipe = await get_recipe(rid)
     assert recipe["media_type"] == "video"
     assert recipe["media_id"] == "vid_xyz"
 
 
 async def test_get_recipe_not_found(db):
+    """get_recipe() must return None for an ID that does not exist."""
     assert await get_recipe(9999) is None
 
 
 async def test_get_recipes_by_category(db):
+    """get_recipes() must return only the recipes belonging to the given category."""
     cat_id = await add_category("Soups")
     await add_recipe(cat_id, "Borsch", "Classic", "Beets", "Cook")
     await add_recipe(cat_id, "Tomato Soup", "Simple", "Tomatoes", "Blend")
@@ -104,11 +139,13 @@ async def test_get_recipes_by_category(db):
 
 
 async def test_get_recipes_empty_category(db):
+    """get_recipes() must return an empty list for a category with no recipes."""
     cat_id = await add_category("Soups")
     assert await get_recipes(cat_id) == []
 
 
 async def test_get_recipes_only_from_given_category(db):
+    """Recipes from other categories must not appear in get_recipes()."""
     cat1 = await add_category("Soups")
     cat2 = await add_category("Desserts")
     await add_recipe(cat1, "Borsch", "", "", "")
@@ -118,6 +155,7 @@ async def test_get_recipes_only_from_given_category(db):
 
 
 async def test_delete_recipe(db):
+    """Deleting a recipe must make get_recipe() return None for that ID."""
     cat_id = await add_category("Soups")
     rid = await add_recipe(cat_id, "Borsch", "Classic", "Beets", "Cook")
     await delete_recipe(rid)
@@ -125,6 +163,7 @@ async def test_delete_recipe(db):
 
 
 async def test_delete_recipe_does_not_affect_others(db):
+    """Deleting one recipe must not remove sibling recipes."""
     cat_id = await add_category("Soups")
     rid1 = await add_recipe(cat_id, "Borsch", "", "", "")
     rid2 = await add_recipe(cat_id, "Soup", "", "", "")
@@ -135,6 +174,7 @@ async def test_delete_recipe_does_not_affect_others(db):
 # ── Search ────────────────────────────────────────────────────────────────────
 
 async def test_search_by_name(db):
+    """search_recipes() must match recipes whose name contains the query."""
     cat_id = await add_category("Soups")
     await add_recipe(cat_id, "Borsch", "Classic", "Beets", "Cook")
     await add_recipe(cat_id, "Tomato Soup", "Simple", "Tomatoes", "Blend")
@@ -144,6 +184,7 @@ async def test_search_by_name(db):
 
 
 async def test_search_by_ingredient(db):
+    """search_recipes() must match recipes whose ingredients contain the query."""
     cat_id = await add_category("Soups")
     await add_recipe(cat_id, "Borsch", "Classic", "Beets, cabbage", "Cook")
     await add_recipe(cat_id, "Coleslaw", "Cold", "Cabbage, mayo", "Mix")
@@ -152,16 +193,19 @@ async def test_search_by_ingredient(db):
 
 
 async def test_search_no_results(db):
+    """search_recipes() must return an empty list when nothing matches."""
     cat_id = await add_category("Soups")
     await add_recipe(cat_id, "Borsch", "Classic", "Beets", "Cook")
     assert await search_recipes("pizza") == []
 
 
 async def test_search_empty_db(db):
+    """search_recipes() must return an empty list on an empty database."""
     assert await search_recipes("anything") == []
 
 
-async def test_search_returns_at_most_matching(db):
+async def test_search_returns_all_matching(db):
+    """search_recipes() must return every recipe that matches the query."""
     cat_id = await add_category("Soups")
     for i in range(5):
         await add_recipe(cat_id, f"Soup {i}", "", "water", "Boil")

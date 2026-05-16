@@ -1,11 +1,24 @@
+"""Functional tests for the public user handlers in bot/handlers/user.py.
+
+Database calls are mocked with AsyncMock so these tests run without a real
+SQLite file. Handler functions are called directly — no Dispatcher is needed.
+"""
+
 from unittest.mock import AsyncMock, patch
+
 import bot.handlers.user as user_module
 from bot.handlers.user import (
-    cmd_start, show_menu, prompt_search, about,
-    handle_search, show_category, show_recipe,
-    back_to_categories, back_to_main,
+    about,
+    back_to_categories,
+    back_to_main,
+    cmd_start,
+    handle_search,
+    prompt_search,
+    show_category,
+    show_menu,
+    show_recipe,
 )
-from tests.helpers import make_message, make_callback
+from tests.helpers import make_callback, make_message
 
 ADMIN_ID = 1111
 REGULAR_ID = 9999
@@ -14,6 +27,7 @@ REGULAR_ID = 9999
 # ── /start ────────────────────────────────────────────────────────────────────
 
 async def test_cmd_start_sends_welcome():
+    """The /start command must send a message containing 'Welcome'."""
     msg = make_message(user_id=REGULAR_ID)
     with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
         await cmd_start(msg)
@@ -22,6 +36,7 @@ async def test_cmd_start_sends_welcome():
 
 
 async def test_cmd_start_regular_gets_main_menu():
+    """Regular users must receive the main menu without admin buttons."""
     msg = make_message(user_id=REGULAR_ID)
     with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
         await cmd_start(msg)
@@ -31,6 +46,7 @@ async def test_cmd_start_regular_gets_main_menu():
 
 
 async def test_cmd_start_admin_gets_admin_menu():
+    """Admin users must receive the admin menu with extra buttons."""
     msg = make_message(user_id=ADMIN_ID)
     with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
         await cmd_start(msg)
@@ -42,6 +58,7 @@ async def test_cmd_start_admin_gets_admin_menu():
 # ── Menu ──────────────────────────────────────────────────────────────────────
 
 async def test_show_menu_no_categories():
+    """An empty category list must produce a friendly 'no categories' message."""
     msg = make_message()
     with patch("bot.handlers.user.get_categories", new=AsyncMock(return_value=[])):
         await show_menu(msg)
@@ -49,6 +66,7 @@ async def test_show_menu_no_categories():
 
 
 async def test_show_menu_with_categories():
+    """When categories exist the user must see the category picker."""
     msg = make_message()
     cats = [{"id": 1, "name": "Soups"}]
     with patch("bot.handlers.user.get_categories", new=AsyncMock(return_value=cats)):
@@ -60,12 +78,14 @@ async def test_show_menu_with_categories():
 # ── Prompts ───────────────────────────────────────────────────────────────────
 
 async def test_prompt_search():
+    """The 🔍 Search button must ask the user to type a query."""
     msg = make_message()
     await prompt_search(msg)
     msg.answer.assert_called_once_with("Type a dish name or ingredient to search:")
 
 
 async def test_about_contains_bot_name():
+    """The ℹ️ About reply must mention the bot name."""
     msg = make_message()
     await about(msg)
     msg.answer.assert_called_once()
@@ -75,6 +95,7 @@ async def test_about_contains_bot_name():
 # ── Search ────────────────────────────────────────────────────────────────────
 
 async def test_handle_search_no_results():
+    """A query with no matches must produce a 'nothing found' message."""
     msg = make_message(text="pizza")
     with patch("bot.handlers.user.search_recipes", new=AsyncMock(return_value=[])):
         await handle_search(msg)
@@ -82,6 +103,7 @@ async def test_handle_search_no_results():
 
 
 async def test_handle_search_with_results():
+    """Matching recipes must appear in the search result message."""
     msg = make_message(text="soup")
     results = [{"name": "Tomato Soup"}, {"name": "Pea Soup"}]
     with patch("bot.handlers.user.search_recipes", new=AsyncMock(return_value=results)):
@@ -93,6 +115,7 @@ async def test_handle_search_with_results():
 
 
 async def test_handle_search_limits_to_10_results():
+    """Only the first 10 results must be shown regardless of how many matched."""
     msg = make_message(text="soup")
     results = [{"name": f"Soup {i}"} for i in range(15)]
     with patch("bot.handlers.user.search_recipes", new=AsyncMock(return_value=results)):
@@ -105,6 +128,7 @@ async def test_handle_search_limits_to_10_results():
 # ── Category callback ─────────────────────────────────────────────────────────
 
 async def test_show_category_empty():
+    """An empty category must show an alert and not edit the message."""
     cb = make_callback("cat:1")
     with patch("bot.handlers.user.get_recipes", new=AsyncMock(return_value=[])):
         await show_category(cb)
@@ -113,6 +137,7 @@ async def test_show_category_empty():
 
 
 async def test_show_category_with_recipes():
+    """A non-empty category must display the recipe list."""
     cb = make_callback("cat:2")
     recipes = [{"id": 10, "name": "Borsch"}]
     with patch("bot.handlers.user.get_recipes", new=AsyncMock(return_value=recipes)):
@@ -122,6 +147,7 @@ async def test_show_category_with_recipes():
 
 
 async def test_show_category_parses_id_correctly():
+    """The category ID must be correctly parsed from the callback data string."""
     cb = make_callback("cat:42")
     with patch("bot.handlers.user.get_recipes", new=AsyncMock(return_value=[])) as mock:
         await show_category(cb)
@@ -131,6 +157,7 @@ async def test_show_category_parses_id_correctly():
 # ── Recipe callback ───────────────────────────────────────────────────────────
 
 async def test_show_recipe_not_found():
+    """A missing recipe must show an alert and not modify the message."""
     cb = make_callback("recipe:999")
     with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=None)):
         await show_recipe(cb)
@@ -138,10 +165,13 @@ async def test_show_recipe_not_found():
 
 
 async def test_show_recipe_text_only():
+    """A recipe without media must be displayed by editing the existing message."""
     cb = make_callback("recipe:1", user_id=REGULAR_ID)
-    recipe = {"id": 1, "name": "Borsch", "description": "Classic",
-               "ingredients": "Beets", "steps": "Cook it",
-               "media_type": None, "media_id": None, "category_id": 2}
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "Cook it",
+        "media_type": None, "media_id": None, "category_id": 2,
+    }
     with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
         with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
             await show_recipe(cb)
@@ -153,10 +183,13 @@ async def test_show_recipe_text_only():
 
 
 async def test_show_recipe_with_photo():
+    """A recipe with a photo must be sent via answer_photo and the old message deleted."""
     cb = make_callback("recipe:1", user_id=REGULAR_ID)
-    recipe = {"id": 1, "name": "Borsch", "description": "Classic",
-               "ingredients": "Beets", "steps": "Cook",
-               "media_type": "photo", "media_id": "file123", "category_id": 2}
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "Cook",
+        "media_type": "photo", "media_id": "file123", "category_id": 2,
+    }
     with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
         with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
             await show_recipe(cb)
@@ -166,10 +199,13 @@ async def test_show_recipe_with_photo():
 
 
 async def test_show_recipe_with_video():
+    """A recipe with a video must be sent via answer_video and the old message deleted."""
     cb = make_callback("recipe:1", user_id=REGULAR_ID)
-    recipe = {"id": 1, "name": "Borsch", "description": "Classic",
-               "ingredients": "Beets", "steps": "Cook",
-               "media_type": "video", "media_id": "vid123", "category_id": 2}
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "Cook",
+        "media_type": "video", "media_id": "vid123", "category_id": 2,
+    }
     with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
         with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
             await show_recipe(cb)
@@ -178,10 +214,13 @@ async def test_show_recipe_with_video():
 
 
 async def test_show_recipe_admin_sees_delete_button():
+    """Admins must see the del_recipe:<id> button in the recipe detail keyboard."""
     cb = make_callback("recipe:1", user_id=ADMIN_ID)
-    recipe = {"id": 1, "name": "Borsch", "description": "Classic",
-               "ingredients": "Beets", "steps": "Cook",
-               "media_type": None, "media_id": None, "category_id": 2}
+    recipe = {
+        "id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "steps": "Cook",
+        "media_type": None, "media_id": None, "category_id": 2,
+    }
     with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
         with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
             await show_recipe(cb)
@@ -193,13 +232,16 @@ async def test_show_recipe_admin_sees_delete_button():
 # ── Back callbacks ────────────────────────────────────────────────────────────
 
 async def test_back_to_categories():
+    """back:categories must edit the message to show the category list."""
     cb = make_callback("back:categories")
-    with patch("bot.handlers.user.get_categories", new=AsyncMock(return_value=[{"id": 1, "name": "Soups"}])):
+    cats = [{"id": 1, "name": "Soups"}]
+    with patch("bot.handlers.user.get_categories", new=AsyncMock(return_value=cats)):
         await back_to_categories(cb)
     cb.message.edit_text.assert_called_once()
 
 
 async def test_back_to_main_deletes_message():
+    """back:main must delete the inline message to return to the reply keyboard."""
     cb = make_callback("back:main")
     await back_to_main(cb)
     cb.message.delete.assert_called_once()
