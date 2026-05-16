@@ -183,7 +183,7 @@ async def test_recipe_ingredients_saves_and_advances_to_media():
 
 
 async def test_recipe_media_skip_saves_without_media():
-    """Typing 'skip' at the media step must save the recipe with no media."""
+    """Typing 'skip' before any photos must save the recipe with no media."""
     msg = make_message(text="skip")
     msg.photo = None
     msg.video = None
@@ -199,24 +199,55 @@ async def test_recipe_media_skip_saves_without_media():
     assert "Borsch" in msg.answer.call_args.args[0]
 
 
-async def test_recipe_media_with_photo():
-    """Sending a single photo at the media step must save with media_type='photo'."""
+async def test_recipe_media_single_photo_accumulates():
+    """Sending a single photo must accumulate it (not save yet) and prompt for more."""
     photo = [MagicMock(file_id="photo_file_id")]
     msg = make_message(photo=photo)
     msg.text = None
     msg.video = None
-    # media_group_id=None (default) → single photo path, saves immediately
     data = {"category_id": 1, "name": "Borsch", "description": "Classic", "ingredients": "Beets"}
     state = make_fsm(data=data)
-    with patch("bot.handlers.admin.add_recipe", new=AsyncMock(return_value=8)) as mock_add:
+    with patch("bot.handlers.admin.add_recipe", new=AsyncMock()) as mock_add:
         await recipe_media(msg, state)
+    mock_add.assert_not_called()
+    state.update_data.assert_called_once_with(photo_ids=["photo_file_id"])
+    assert "done" in msg.answer.call_args.args[0].lower()
+
+
+async def test_recipe_media_done_saves_accumulated_photos():
+    """Typing 'done' after photos are collected must save with all file_ids."""
+    msg = make_message(text="done")
+    msg.photo = None
+    msg.video = None
+    data = {
+        "category_id": 1, "name": "Borsch", "description": "Classic",
+        "ingredients": "Beets", "photo_ids": ["f1", "f2", "f3"],
+    }
+    state = make_fsm(data=data)
+    with patch("bot.handlers.admin.add_recipe", new=AsyncMock(return_value=5)) as mock_add:
+        await recipe_media(msg, state)
+    mock_add.assert_called_once()
     assert mock_add.call_args.kwargs["media_type"] == "photo"
-    assert mock_add.call_args.kwargs["media_id"] == "photo_file_id"
-    assert mock_add.call_args.kwargs["steps"] == ""
+    import json as _json
+    assert _json.loads(mock_add.call_args.kwargs["media_id"]) == ["f1", "f2", "f3"]
+    state.clear.assert_called_once()
+
+
+async def test_recipe_media_done_without_photos_shows_error():
+    """Typing 'done' with no photos collected must show an error, not save."""
+    msg = make_message(text="done")
+    msg.photo = None
+    msg.video = None
+    data = {"category_id": 1, "name": "Borsch", "description": "Classic", "ingredients": "Beets"}
+    state = make_fsm(data=data)
+    with patch("bot.handlers.admin.add_recipe", new=AsyncMock()) as mock_add:
+        await recipe_media(msg, state)
+    mock_add.assert_not_called()
+    state.clear.assert_not_called()
 
 
 async def test_recipe_media_album_buffers_photos():
-    """First photo from an album must start buffering (add_recipe deferred to task)."""
+    """First photo from an album must start buffering and not call add_recipe."""
     photo = [MagicMock(file_id="p1")]
     msg = make_message(photo=photo)
     msg.text = None
@@ -227,11 +258,12 @@ async def test_recipe_media_album_buffers_photos():
     import bot.handlers.admin as adm
     adm._album_buffer.pop("album_abc", None)
     adm._album_tasks.pop("album_abc", None)
+
     def _no_task(coro, **kw):
         coro.close()
         return MagicMock()
 
-    with patch("bot.handlers.admin.add_recipe", new=AsyncMock(return_value=8)) as mock_add:
+    with patch("bot.handlers.admin.add_recipe", new=AsyncMock()) as mock_add:
         with patch("asyncio.create_task", side_effect=_no_task):
             await recipe_media(msg, state)
     mock_add.assert_not_called()
@@ -242,7 +274,7 @@ async def test_recipe_media_album_buffers_photos():
 
 
 async def test_recipe_media_with_video():
-    """Sending a video at the media step must save the recipe with media_type='video'."""
+    """Sending a video must save the recipe immediately with media_type='video'."""
     video = MagicMock(file_id="video_file_id")
     msg = make_message(video=video)
     msg.text = None
@@ -257,7 +289,7 @@ async def test_recipe_media_with_video():
 
 
 async def test_recipe_media_invalid_input_does_not_save():
-    """An unrecognised message at the media step must not call add_recipe."""
+    """An unrecognised message must show a prompt without saving."""
     msg = make_message(text="not valid")
     msg.photo = None
     msg.video = None
@@ -565,17 +597,31 @@ async def test_edit_category_chosen_saves_category():
     assert "✅" in cb.message.edit_text.call_args.args[0]
 
 
-async def test_edit_media_received_photo():
-    """Sending a single photo in the media edit step must call update_recipe_media."""
+async def test_edit_media_received_photo_accumulates():
+    """Sending a single photo in the edit media step must accumulate, not save yet."""
     photo = [MagicMock(file_id="new_photo_id")]
     msg = make_message(photo=photo)
     msg.text = None
     msg.video = None
-    # media_group_id=None (default) → single photo, saved immediately
     state = make_fsm(data={"recipe_id": 7})
     with patch("bot.handlers.admin.update_recipe_media", new=AsyncMock()) as mock_upd:
         await edit_media_received(msg, state)
-    mock_upd.assert_called_once_with(7, "photo", "new_photo_id")
+    mock_upd.assert_not_called()
+    state.update_data.assert_called_once_with(photo_ids=["new_photo_id"])
+    assert "done" in msg.answer.call_args.args[0].lower()
+
+
+async def test_edit_media_received_done_saves():
+    """Typing 'done' after collecting photos must call update_recipe_media."""
+    msg = make_message(text="done")
+    msg.photo = None
+    msg.video = None
+    state = make_fsm(data={"recipe_id": 7, "photo_ids": ["p1", "p2"]})
+    with patch("bot.handlers.admin.update_recipe_media", new=AsyncMock()) as mock_upd:
+        await edit_media_received(msg, state)
+    import json as _json
+    assert mock_upd.call_args.args[1] == "photo"
+    assert _json.loads(mock_upd.call_args.args[2]) == ["p1", "p2"]
     state.clear.assert_called_once()
 
 
@@ -589,6 +635,7 @@ async def test_edit_media_received_album_buffers():
     state = make_fsm(data={"recipe_id": 7})
     import bot.handlers.admin as adm
     adm._album_buffer.pop("edit_album_xyz", None)
+
     def _no_task(coro, **kw):
         coro.close()
         return MagicMock()

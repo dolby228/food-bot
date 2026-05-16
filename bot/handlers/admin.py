@@ -180,19 +180,49 @@ async def recipe_ingredients(message: Message, state: FSMContext) -> None:
     await state.update_data(ingredients=message.text.strip())
     await state.set_state(AddRecipe.waiting_media)
     await message.answer(
-        "Send photos, a video, or type *skip* to save without media.",
+        "Send photos or a video.\n"
+        "You can send multiple albums — type *done* when finished.\n"
+        "Type *skip* to save without media.",
         parse_mode="Markdown",
     )
 
 
 @router.message(AddRecipe.waiting_media)
 async def recipe_media(message: Message, state: FSMContext) -> None:
-    """Accept a photo, video, or 'skip', then persist the completed recipe."""
+    """Collect photos across multiple album sends, then save on 'done'.
+
+    Photos are accumulated in FSM state under 'photo_ids'. Each new album
+    (or single photo) appends to the list and the user is prompted to send
+    more or type *done*. Video and skip are saved immediately without
+    entering the accumulation loop.
+    """
     if message.text == "❌ Cancel":
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
         return
 
+    data = await state.get_data()
+    collected: list[str] = data.get("photo_ids", [])
+
+    # ── "done" – save all collected photos ───────────────────────────────────
+    if message.text and message.text.lower() == "done":
+        if not collected:
+            await message.answer("No photos yet. Send at least one photo first.")
+            return
+        mid = json.dumps(collected) if len(collected) > 1 else collected[0]
+        recipe_id = await add_recipe(
+            category_id=data["category_id"], name=data["name"],
+            description=data["description"], ingredients=data["ingredients"],
+            steps="", media_type="photo", media_id=mid,
+        )
+        await state.clear()
+        await message.answer(
+            f"✅ Recipe «{data['name']}» saved with {len(collected)} photo(s) (id={recipe_id})!",
+            reply_markup=admin_menu(),
+        )
+        return
+
+    # ── Photo (accumulate, do not save yet) ──────────────────────────────────
     if message.photo:
         file_id = message.photo[-1].file_id
         gid = message.media_group_id
@@ -200,66 +230,69 @@ async def recipe_media(message: Message, state: FSMContext) -> None:
             if gid in _album_buffer:
                 _album_buffer[gid].append(file_id)
                 return
-            data = await state.get_data()
             _album_buffer[gid] = [file_id]
 
-            async def _flush_media(g=gid, d=data, msg=message, st=state):
+            async def _flush_media(g=gid, msg=message, st=state):
                 await asyncio.sleep(0.5)
                 ids = _album_buffer.pop(g, [])
                 _album_tasks.pop(g, None)
                 if not ids:
                     return
-                mid = json.dumps(ids) if len(ids) > 1 else ids[0]
-                rid = await add_recipe(
-                    category_id=d["category_id"], name=d["name"],
-                    description=d["description"], ingredients=d["ingredients"],
-                    steps="", media_type="photo", media_id=mid,
+                d = await st.get_data()
+                all_ids = d.get("photo_ids", []) + ids
+                await st.update_data(photo_ids=all_ids)
+                await msg.answer(
+                    f"Got {len(all_ids)} photo(s). Send more or type *done* to save.",
+                    parse_mode="Markdown",
                 )
-                await st.clear()
-                await msg.answer(f"✅ Recipe «{d['name']}» saved (id={rid})!", reply_markup=admin_menu())
 
             _album_tasks[gid] = asyncio.create_task(_flush_media())
             return
         # Single photo (no album)
-        data = await state.get_data()
+        all_ids = collected + [file_id]
+        await state.update_data(photo_ids=all_ids)
+        await message.answer(
+            f"Got {len(all_ids)} photo(s). Send more or type *done* to save.",
+            parse_mode="Markdown",
+        )
+        return
+
+    # ── Video – save immediately ──────────────────────────────────────────────
+    if message.video:
         recipe_id = await add_recipe(
             category_id=data["category_id"], name=data["name"],
             description=data["description"], ingredients=data["ingredients"],
-            steps="", media_type="photo", media_id=file_id,
+            steps="", media_type="video", media_id=message.video.file_id,
         )
         await state.clear()
-        await message.answer(f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu())
-        return
-
-    data = await state.get_data()
-    media_type = None
-    media_id = None
-
-    if message.video:
-        media_type = "video"
-        media_id = message.video.file_id
-    elif message.text and message.text.lower() == "skip":
-        pass
-    else:
         await message.answer(
-            "Please send a photo, a video, or type *skip*.", parse_mode="Markdown"
+            f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu()
         )
         return
 
-    recipe_id = await add_recipe(
-        category_id=data["category_id"],
-        name=data["name"],
-        description=data["description"],
-        ingredients=data["ingredients"],
-        steps="",
-        media_type=media_type,
-        media_id=media_id,
-    )
-    await state.clear()
-    await message.answer(
-        f"✅ Recipe «{data['name']}» saved (id={recipe_id})!",
-        reply_markup=admin_menu(),
-    )
+    # ── skip (only allowed before any photos are collected) ───────────────────
+    if message.text and message.text.lower() == "skip" and not collected:
+        recipe_id = await add_recipe(
+            category_id=data["category_id"], name=data["name"],
+            description=data["description"], ingredients=data["ingredients"],
+            steps="", media_type=None, media_id=None,
+        )
+        await state.clear()
+        await message.answer(
+            f"✅ Recipe «{data['name']}» saved (id={recipe_id})!", reply_markup=admin_menu()
+        )
+        return
+
+    if collected:
+        await message.answer(
+            f"Got {len(collected)} photo(s). Send more or type *done* to save.",
+            parse_mode="Markdown",
+        )
+    else:
+        await message.answer(
+            "Send photos or a video, or type *skip* to save without media.",
+            parse_mode="Markdown",
+        )
 
 
 # ── Delete flow ───────────────────────────────────────────────────────────────
@@ -455,12 +488,29 @@ async def edit_category_chosen(callback: CallbackQuery, state: FSMContext) -> No
 
 @router.message(EditRecipe.waiting_media)
 async def edit_media_received(message: Message, state: FSMContext) -> None:
-    """Replace the recipe media with a new photo, video, or clear it on 'skip'."""
+    """Replace recipe media. Photos accumulate across albums; 'done' commits."""
     if message.text == "❌ Cancel":
         await state.clear()
         await message.answer("Cancelled.", reply_markup=admin_menu())
         return
 
+    data = await state.get_data()
+    collected: list[str] = data.get("photo_ids", [])
+
+    # ── "done" – commit all collected photos ─────────────────────────────────
+    if message.text and message.text.lower() == "done":
+        if not collected:
+            await message.answer("No photos yet. Send at least one photo first.")
+            return
+        mid = json.dumps(collected) if len(collected) > 1 else collected[0]
+        await update_recipe_media(data["recipe_id"], "photo", mid)
+        await state.clear()
+        await message.answer(
+            f"✅ Media updated with {len(collected)} photo(s)!", reply_markup=admin_menu()
+        )
+        return
+
+    # ── Photo (accumulate) ────────────────────────────────────────────────────
     if message.photo:
         file_id = message.photo[-1].file_id
         gid = message.media_group_id
@@ -468,41 +518,57 @@ async def edit_media_received(message: Message, state: FSMContext) -> None:
             if gid in _album_buffer:
                 _album_buffer[gid].append(file_id)
                 return
-            data = await state.get_data()
-            recipe_id = data["recipe_id"]
             _album_buffer[gid] = [file_id]
 
-            async def _flush_edit_media(g=gid, rid=recipe_id, msg=message, st=state):
+            async def _flush_edit_media(g=gid, msg=message, st=state):
                 await asyncio.sleep(0.5)
                 ids = _album_buffer.pop(g, [])
                 _album_tasks.pop(g, None)
                 if not ids:
                     return
-                mid = json.dumps(ids) if len(ids) > 1 else ids[0]
-                await update_recipe_media(rid, "photo", mid)
-                await st.clear()
-                await msg.answer("✅ Media updated!", reply_markup=admin_menu())
+                d = await st.get_data()
+                all_ids = d.get("photo_ids", []) + ids
+                await st.update_data(photo_ids=all_ids)
+                await msg.answer(
+                    f"Got {len(all_ids)} photo(s). Send more or type *done* to save.",
+                    parse_mode="Markdown",
+                )
 
             _album_tasks[gid] = asyncio.create_task(_flush_edit_media())
             return
         # Single photo (no album)
-        data = await state.get_data()
-        await update_recipe_media(data["recipe_id"], "photo", file_id)
+        all_ids = collected + [file_id]
+        await state.update_data(photo_ids=all_ids)
+        await message.answer(
+            f"Got {len(all_ids)} photo(s). Send more or type *done* to save.",
+            parse_mode="Markdown",
+        )
+        return
+
+    # ── Video – replace immediately ───────────────────────────────────────────
+    if message.video:
+        await update_recipe_media(data["recipe_id"], "video", message.video.file_id)
         await state.clear()
         await message.answer("✅ Media updated!", reply_markup=admin_menu())
         return
 
-    data = await state.get_data()
-    if message.video:
-        await update_recipe_media(data["recipe_id"], "video", message.video.file_id)
-    elif message.text and message.text.lower() == "skip":
+    # ── skip – clear media ────────────────────────────────────────────────────
+    if message.text and message.text.lower() == "skip":
         await update_recipe_media(data["recipe_id"], None, None)
-    else:
-        await message.answer("Please send a photo, a video, or type *skip*.", parse_mode="Markdown")
+        await state.clear()
+        await message.answer("✅ Media removed!", reply_markup=admin_menu())
         return
 
-    await state.clear()
-    await message.answer("✅ Media updated!", reply_markup=admin_menu())
+    if collected:
+        await message.answer(
+            f"Got {len(collected)} photo(s). Send more or type *done* to save.",
+            parse_mode="Markdown",
+        )
+    else:
+        await message.answer(
+            "Send photos or a video, or type *skip* to remove media.",
+            parse_mode="Markdown",
+        )
 
 
 @router.callback_query(F.data == "edit:cancel")
