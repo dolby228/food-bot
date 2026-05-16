@@ -348,9 +348,9 @@ async def test_show_recipe_with_exactly_10_photos_sends_one_media_group():
     assert len(cb.message.answer_media_group.call_args.args[0]) == 10
 
 
-async def test_show_recipe_multi_photo_caption_only_on_first_item():
-    """In a multi-photo recipe the caption (recipe text) must appear only on the
-    very first item; all subsequent InputMediaPhoto objects must have None caption."""
+async def test_show_recipe_multi_photo_no_captions_on_photos():
+    """In a multi-photo recipe all InputMediaPhoto items must have no caption;
+    the recipe text is sent separately as a plain message after the photos."""
     cb = make_callback("recipe:1", user_id=REGULAR_ID)
     file_ids = ["fa", "fb", "fc"]
     recipe = {
@@ -362,14 +362,12 @@ async def test_show_recipe_multi_photo_caption_only_on_first_item():
         with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
             await show_recipe(cb)
     items = cb.message.answer_media_group.call_args.args[0]
-    assert items[0].caption is not None
-    assert items[1].caption is None
-    assert items[2].caption is None
+    assert all(item.caption is None for item in items)
 
 
-async def test_show_recipe_multi_photo_keyboard_sent_separately():
-    """After a multi-photo media group the action keyboard must be sent as a
-    separate answer() call (media groups cannot carry reply_markup)."""
+async def test_show_recipe_multi_photo_text_and_keyboard_sent_after_photos():
+    """After all media groups the recipe text and keyboard must be sent together
+    in a single answer() call so the text appears below all photos."""
     cb = make_callback("recipe:1", user_id=REGULAR_ID)
     file_ids = ["f1", "f2"]
     recipe = {
@@ -380,9 +378,10 @@ async def test_show_recipe_multi_photo_keyboard_sent_separately():
     with patch("bot.handlers.user.get_recipe", new=AsyncMock(return_value=recipe)):
         with patch.object(user_module, "ADMIN_IDS", [ADMIN_ID]):
             await show_recipe(cb)
-    # answer() is called with reply_markup for the action keyboard
     assert cb.message.answer.call_count == 1
-    assert cb.message.answer.call_args.kwargs.get("reply_markup") is not None
+    call = cb.message.answer.call_args
+    assert "Borsch" in call.args[0]
+    assert call.kwargs.get("reply_markup") is not None
 
 
 # ── Admin sees edit button ────────────────────────────────────────────────────
